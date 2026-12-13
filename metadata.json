@@ -1,0 +1,6 @@
+{
+  "name": "The Vision Digital Library",
+  "description": "Full-stack Digital Library Management System with Student Portal, QR Admission & Attendance, Gender-Segregated 80-Seat Maps, and Admin Management Console.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

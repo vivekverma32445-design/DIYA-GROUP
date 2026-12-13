@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All reads and writes are handled exclusively by the authenticated backend server
+    // via Firebase Admin SDK so Aadhaar KYC, payment logs, and credentials stay private.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

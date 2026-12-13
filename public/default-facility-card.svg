@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 790" width="900" height="790">
+  <defs>
+    <linearGradient id="headerGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B4F28"/>
+      <stop offset="100%" stop-color="#135D33"/>
+    </linearGradient>
+    <linearGradient id="goldAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C89B3C"/>
+      <stop offset="100%" stop-color="#E5BC63"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="900" height="790" fill="#F7FAF8"/>
+  <rect x="24" y="24" width="852" height="742" rx="28" fill="#FFFFFF" stroke="#D7E6DC" stroke-width="3"/>
+
+  <!-- Header Banner -->
+  <rect x="24" y="24" width="852" height="230" rx="28" fill="url(#headerGrad)"/>
+  <rect x="24" y="210" width="852" height="44" fill="url(#headerGrad)"/>
+
+  <!-- Minimalist Vector Emblem -->
+  <g transform="translate(80, 74)">
+    <circle cx="56" cy="56" r="54" fill="#FFFFFF" fill-opacity="0.12" stroke="#E5BC63" stroke-width="2.5"/>
+    <path d="M56 26 L86 42 V70 C86 82 72 91 56 96 C40 91 26 82 26 70 V42 Z" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M38 56 C44 52 50 54 56 58 C62 54 68 52 74 56 V73 C68 69 62 71 56 75 C50 71 44 69 38 73 Z" fill="#FFFFFF"/>
+    <circle cx="56" cy="43" r="5" fill="#E5BC63"/>
+  </g>
+
+  <!-- Library Title -->
+  <text x="218" y="114" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="38" font-weight="800" fill="#FFFFFF" letter-spacing="-0.5">
+    Diya&apos;s Digital Library
+  </text>
+  <text x="218" y="152" font-family="DM Sans, Arial, sans-serif" font-size="20" font-weight="500" fill="#CFE9D7">
+    Self-Study Sanctuary · Peaceful, Disciplined &amp; Exam-Focused
+  </text>
+  <rect x="218" y="176" width="180" height="4" rx="2" fill="url(#goldAccent)"/>
+  <text x="218" y="212" font-family="DM Sans, Arial, sans-serif" font-size="17" font-weight="500" fill="#EAF7EF">
+    Near Bhaduara Petrol Pump, Bhaduara, Ghazipur (UP)
+  </text>
+
+  <!-- Facilities Section -->
+  <text x="64" y="310" font-family="Plus Jakarta Sans, Arial, sans-serif" font-size="24" font-weight="800" fill="#0B4F28">
+    OFFICIAL LIBRARY FACILITIES &amp; AMENITIES
+  </text>
+  <line x1="64" y1="328" x2="836" y2="328" stroke="#E2EDE6" stroke-width="2"/>
+
+  <!-- 2-Column Facilities Grid -->
+  <g font-family="DM Sans, Arial, sans-serif" font-size="18" font-weight="600" fill="#1E293B">
+    <!-- Left Column -->
+    <g transform="translate(64, 356)">
+      <rect width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="27" r="10" fill="#0B4F28"/>
+      <path d="M23 27 L27 31 L34 23" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="33">Fully Air-Conditioned Study Hall</text>
+
+      <rect y="68" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="95" r="10" fill="#0B4F28"/>
+      <path d="M23 95 L27 99 L34 91" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="101">High-Speed 5G Wi-Fi Internet</text>
+
+      <rect y="136" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="163" r="10" fill="#0B4F28"/>
+      <path d="M23 163 L27 167 L34 159" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="169">24x7 CCTV Surveillance Zone</text>
+
+      <rect y="204" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="231" r="10" fill="#0B4F28"/>
+      <path d="M23 231 L27 235 L34 227" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="237">Individual Cabin &amp; Power Socket</text>
+
+      <rect y="272" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="299" r="10" fill="#0B4F28"/>
+      <path d="M23 299 L27 303 L34 295" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="305">Pin-Drop Silence &amp; Discipline</text>
+    </g>
+
+    <!-- Right Column -->
+    <g transform="translate(468, 356)">
+      <rect width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="27" r="10" fill="#0B4F28"/>
+      <path d="M23 27 L27 31 L34 23" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="33">Boys (01-40) &amp; Girls (41-80)</text>
+
+      <rect y="68" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="95" r="10" fill="#0B4F28"/>
+      <path d="M23 95 L27 99 L34 91" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="101">Separate Male &amp; Female Washroom</text>
+
+      <rect y="136" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="163" r="10" fill="#0B4F28"/>
+      <path d="M23 163 L27 167 L34 159" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="169">Chilled RO Drinking Water</text>
+
+      <rect y="204" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="231" r="10" fill="#0B4F28"/>
+      <path d="M23 231 L27 235 L34 227" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="237">24x7 Uninterrupted Power Backup</text>
+
+      <rect y="272" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
+      <circle cx="28" cy="299" r="10" fill="#0B4F28"/>
+      <path d="M23 299 L27 303 L34 295" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="52" y="305">QR Entry &amp; Exit Attendance</text>
+    </g>
+  </g>
+
+  <!-- Footer Contact Box -->
+  <rect x="64" y="698" width="772" height="48" rx="12" fill="#0F172A"/>
+  <text x="86" y="728" font-family="DM Sans, Arial, sans-serif" font-size="16" font-weight="600" fill="#FFFFFF">
+    Helpdesk: +91 9161417198  |  Alt: +91 5497297456  |  Bhaduara, Ghazipur (UP)
+  </text>
+</svg>
