@@ -1,5 +1,11 @@
-import React, { useMemo, useState } from 'react';
-import { Lock, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Lock, Search, ShieldCheck } from 'lucide-react';
+import {
+  formatSeatCode,
+  isAdminReservedSeat,
+  isBoysPublicSeat,
+  isGirlsPublicSeat,
+} from '../lib/api';
 import type { Gender, SeatView } from '../types';
 
 interface SeatGridProps {
@@ -7,6 +13,7 @@ interface SeatGridProps {
   selectedSeat?: number | null;
   onSelectSeat?: (seat: SeatView) => void;
   restrictToGender?: Gender | null;
+  registrationMode?: boolean;
   isAdmin?: boolean;
 }
 
@@ -15,52 +22,80 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   selectedSeat,
   onSelectSeat,
   restrictToGender,
+  registrationMode = false,
   isAdmin = false,
 }) => {
-  const [sectionFilter, setSectionFilter] = useState<'ALL' | 'BOYS' | 'GIRLS'>(
+  const [sectionFilter, setSectionFilter] = useState<'ALL' | 'GIRLS' | 'ADMIN' | 'BOYS'>(
     restrictToGender === 'Male' ? 'BOYS' : restrictToGender === 'Female' ? 'GIRLS' : 'ALL'
   );
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'BOOKED' | 'LOCKED'>('ALL');
   const [search, setSearch] = useState('');
 
+  useEffect(() => {
+    if (registrationMode) {
+      setSectionFilter(restrictToGender === 'Female' ? 'GIRLS' : 'BOYS');
+    }
+  }, [registrationMode, restrictToGender]);
+
+  // In QR registration mode, ONLY expose the seats permitted for the selected gender
+  const scopedSeats = useMemo(() => {
+    if (registrationMode && restrictToGender === 'Female') {
+      return seats.filter((s) => isGirlsPublicSeat(s.seatNumber));
+    }
+    if (registrationMode && restrictToGender === 'Male') {
+      return seats.filter((s) => isBoysPublicSeat(s.seatNumber));
+    }
+    return seats;
+  }, [seats, registrationMode, restrictToGender]);
+
   const counts = useMemo(() => {
     let open = 0;
     let booked = 0;
     let locked = 0;
-    for (const s of seats) {
+    for (const s of scopedSeats) {
       if (s.status === 'OPEN') open++;
       else if (s.status === 'BOOKED') booked++;
       else locked++;
     }
-    return { total: seats.length, open, booked, locked };
-  }, [seats]);
+    return { total: scopedSeats.length, open, booked, locked };
+  }, [scopedSeats]);
 
   const filterSeat = (s: SeatView) => {
     if (statusFilter !== 'ALL' && s.status !== statusFilter) return false;
     if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      const seatStr = String(s.seatNumber).padStart(2, '0');
-      const matchNum = seatStr.includes(q) || String(s.seatNumber) === q;
+      const q = search.trim().toLowerCase().replace(/^#/, '');
+      const seatCode = formatSeatCode(s.seatNumber).toLowerCase();
+      const seatNumStr = String(s.seatNumber);
+      const matchNum =
+        seatCode.includes(q) ||
+        seatNumStr === q ||
+        seatNumStr.padStart(2, '0') === q;
       const matchName = isAdmin && s.occupantName?.toLowerCase().includes(q);
       if (!matchNum && !matchName) return false;
     }
     return true;
   };
 
-  const boysSeats = useMemo(
-    () => seats.filter((s) => s.seatNumber <= 40).filter(filterSeat),
-    [seats, statusFilter, search, isAdmin]
-  );
   const girlsSeats = useMemo(
-    () => seats.filter((s) => s.seatNumber > 40).filter(filterSeat),
-    [seats, statusFilter, search, isAdmin]
+    () => scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber)).filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin]
+  );
+  const adminSeats = useMemo(
+    () => scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber)).filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin]
+  );
+  const boysSeats = useMemo(
+    () => scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber)).filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin]
   );
 
   const renderSeatButton = (seat: SeatView) => {
     const isSelected = selectedSeat === seat.seatNumber;
+    const isAdminZone = isAdminReservedSeat(seat.seatNumber);
     const genderBlocked =
-      (restrictToGender === 'Male' && seat.seatNumber > 40) ||
-      (restrictToGender === 'Female' && seat.seatNumber <= 40);
+      (restrictToGender === 'Male' && !isBoysPublicSeat(seat.seatNumber)) ||
+      (restrictToGender === 'Female' && !isGirlsPublicSeat(seat.seatNumber)) ||
+      (!isAdmin && isAdminZone);
 
     const canClick =
       Boolean(onSelectSeat) &&
@@ -81,9 +116,22 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
       subLabel = isAdmin && seat.occupantName ? seat.occupantName.split(' ')[0] : 'BOOKED';
     } else if (seat.status === 'LOCKED' || genderBlocked) {
       cardClasses =
-        'bg-slate-100 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400';
-      subLabel = genderBlocked ? 'RESTRICTED' : 'LOCKED';
+        isAdminZone && !isAdmin
+          ? 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+          : 'bg-slate-100 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400';
+      subLabel =
+        seat.status === 'LOCKED'
+          ? 'LOCKED'
+          : isAdminZone
+          ? 'ADMIN ONLY'
+          : 'RESTRICTED';
+    } else if (isAdmin && isAdminZone) {
+      cardClasses =
+        'bg-amber-50/90 dark:bg-amber-950/30 border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40';
+      subLabel = 'ADMIN';
     }
+
+    const seatCode = formatSeatCode(seat.seatNumber);
 
     return (
       <button
@@ -95,22 +143,27 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
           canClick ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.95]' : 'cursor-not-allowed'
         }`}
         title={
-          genderBlocked
-            ? `Reserved for ${seat.section} Section`
-            : seat.status === 'BOOKED'
+          seat.status === 'BOOKED'
             ? seat.occupantName
-              ? `Seat ${seat.seatNumber} — ${seat.occupantName}`
-              : `Seat ${seat.seatNumber} — Occupied`
+              ? `${seatCode} — ${seat.occupantName}`
+              : `${seatCode} — Booked`
             : seat.status === 'LOCKED'
             ? seat.lockReason || 'Locked for maintenance'
-            : `Seat ${String(seat.seatNumber).padStart(2, '0')} — Available`
+            : isAdminZone && !isAdmin
+            ? `${seatCode} — Reserved for offline Admin allotment`
+            : genderBlocked
+            ? `Reserved for ${seat.section} Section`
+            : `${seatCode} — Available`
         }
       >
         <span className="font-mono-num text-base font-bold leading-none">
-          {String(seat.seatNumber).padStart(2, '0')}
+          {seatCode}
         </span>
         <span className="mt-1.5 text-[10px] font-semibold tracking-wide truncate max-w-full px-1 flex items-center gap-0.5">
           {seat.status === 'LOCKED' && <Lock className="w-2.5 h-2.5 shrink-0" />}
+          {isAdminZone && seat.status === 'OPEN' && (
+            <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+          )}
           {subLabel}
         </span>
       </button>
@@ -147,7 +200,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
         </div>
       </div>
 
-      {/* Search & Filter Bar */}
+      {/* Search & Section Filter Bar */}
       <div className="flex flex-col sm:flex-row gap-2.5">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -155,31 +208,35 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={isAdmin ? 'Search seat # or student name...' : 'Search seat number (e.g. 05)...'}
+            placeholder={isAdmin ? 'Search seat (e.g. S13) or student name...' : 'Search seat (e.g. S5, S42)...'}
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {(['ALL', 'BOYS', 'GIRLS'] as const).map((sec) => (
-            <button
-              key={sec}
-              type="button"
-              onClick={() => setSectionFilter(sec)}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                sectionFilter === sec
-                  ? 'bg-[#0B4F28] text-white'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              {sec === 'ALL'
-                ? 'All (01–80)'
-                : sec === 'BOYS'
-                ? 'Boys Section: 01–40'
-                : 'Girls Section: 41–80'}
-            </button>
-          ))}
-        </div>
+        {!registrationMode && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(['ALL', 'GIRLS', 'ADMIN', 'BOYS'] as const).map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                onClick={() => setSectionFilter(sec)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  sectionFilter === sec
+                    ? 'bg-[#0B4F28] text-white'
+                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                {sec === 'ALL'
+                  ? 'All (S1–S80)'
+                  : sec === 'GIRLS'
+                  ? 'Girls: S1–S12, S23–S36'
+                  : sec === 'ADMIN'
+                  ? 'Admin: S13–S22, S37–S40'
+                  : 'Boys: S41–S80'}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Status Filter + Color Legend */}
@@ -190,7 +247,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 statusFilter === st
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
@@ -223,61 +280,94 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
         </div>
       </div>
 
-      {/* Boys Section */}
-      {(sectionFilter === 'ALL' || sectionFilter === 'BOYS') && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Boys Section (Seats 01–40)
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Dedicated male study wing · {seats.filter((s) => s.seatNumber <= 40 && s.status === 'OPEN').length} open
-              </p>
+      {/* Girls Section (S1–S12 & S23–S36) */}
+      {(!registrationMode || restrictToGender === 'Female') &&
+        (sectionFilter === 'ALL' || sectionFilter === 'GIRLS') && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+            <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Girls Section (S1–S12 &amp; S23–S36)
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Dedicated female study wing (26 seats) ·{' '}
+                  {scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber) && s.status === 'OPEN').length} open
+                </p>
+              </div>
+              {restrictToGender === 'Male' && (
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  Girls Only
+                </span>
+              )}
             </div>
-            {restrictToGender === 'Female' && (
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                Boys Only
-              </span>
+            {girlsSeats.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No matching seats in Girls Section.</p>
+            ) : (
+              <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-2">
+                {girlsSeats.map(renderSeatButton)}
+              </div>
             )}
           </div>
-          {boysSeats.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">No matching seats in Boys Section.</p>
+        )}
+
+      {/* Admin Offline Allotment Section (S13–S22 & S37–S40) — hidden completely in QR registrationMode */}
+      {!registrationMode && (sectionFilter === 'ALL' || sectionFilter === 'ADMIN') && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 p-4">
+          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                Admin Desk Reserved (S13–S22 &amp; S37–S40)
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Offline Admin approval only (14 seats) ·{' '}
+                {scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber) && s.status === 'OPEN').length} open
+              </p>
+            </div>
+            <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+              Admin Approved Only
+            </span>
+          </div>
+          {adminSeats.length === 0 ? (
+            <p className="text-xs text-slate-500 py-4 text-center">No matching seats in Admin Reserved Section.</p>
           ) : (
             <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-2">
-              {boysSeats.map(renderSeatButton)}
+              {adminSeats.map(renderSeatButton)}
             </div>
           )}
         </div>
       )}
 
-      {/* Girls Section */}
-      {(sectionFilter === 'ALL' || sectionFilter === 'GIRLS') && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
-          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                Girls Section (Seats 41–80)
-              </h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Dedicated female study wing · {seats.filter((s) => s.seatNumber > 40 && s.status === 'OPEN').length} open
-              </p>
+      {/* Boys Section (S41–S80) */}
+      {(!registrationMode || restrictToGender === 'Male') &&
+        (sectionFilter === 'ALL' || sectionFilter === 'BOYS') && (
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
+            <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Boys Section (S41–S80)
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Dedicated male study wing (40 seats) ·{' '}
+                  {scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber) && s.status === 'OPEN').length} open
+                </p>
+              </div>
+              {restrictToGender === 'Female' && (
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                  Boys Only
+                </span>
+              )}
             </div>
-            {restrictToGender === 'Male' && (
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                Girls Only
-              </span>
+            {boysSeats.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No matching seats in Boys Section.</p>
+            ) : (
+              <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-2">
+                {boysSeats.map(renderSeatButton)}
+              </div>
             )}
           </div>
-          {girlsSeats.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">No matching seats in Girls Section.</p>
-          ) : (
-            <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-2">
-              {girlsSeats.map(renderSeatButton)}
-            </div>
-          )}
-        </div>
-      )}
+        )}
     </div>
   );
 };
+

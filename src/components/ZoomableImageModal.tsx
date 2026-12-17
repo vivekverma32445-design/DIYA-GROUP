@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, Download, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useBackStep } from '../lib/backNavigation';
 
 interface ZoomableImageModalProps {
   isOpen: boolean;
@@ -19,6 +20,8 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
   downloadFilename,
   onClose,
 }) => {
+  useBackStep(isOpen, onClose, 50, 'zoom-image-modal');
+
   const [zoom, setZoom] = useState(1);
   const [downloading, setDownloading] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
@@ -105,30 +108,30 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col"
+          className="fixed inset-0 z-50 bg-black flex flex-col"
         >
-          <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 bg-slate-950/90 border-b border-slate-800 text-white">
+          <div className="flex items-center justify-between px-3 sm:px-5 py-2.5 bg-slate-950/95 border-b border-slate-800 text-white shrink-0">
             <div className="min-w-0 pr-3">
-              <h3 className="text-sm sm:text-base font-bold truncate">{title}</h3>
-              {subtitle && <p className="text-xs text-slate-400 truncate">{subtitle}</p>}
+              <h3 className="text-xs sm:text-sm font-bold truncate">{title}</h3>
+              {subtitle && <p className="text-[11px] text-slate-400 truncate">{subtitle}</p>}
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.25).toFixed(2))))}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+                className="p-1.5 sm:p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
                 title="Zoom Out"
                 aria-label="Zoom Out"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
-              <span className="font-mono-num text-xs font-semibold w-11 text-center hidden sm:inline-block">
+              <span className="font-mono-num text-xs font-semibold w-10 text-center hidden sm:inline-block">
                 {Math.round(zoom * 100)}%
               </span>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+                className="p-1.5 sm:p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
                 title="Zoom In"
                 aria-label="Zoom In"
               >
@@ -137,7 +140,7 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
+                className="p-1.5 sm:p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white cursor-pointer"
                 title="Reset Zoom"
                 aria-label="Reset Zoom"
               >
@@ -146,7 +149,7 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer transition-colors"
                 title="Download Card"
                 aria-label="Download Image"
               >
@@ -156,7 +159,7 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 rounded-xl bg-slate-800 hover:bg-red-600 text-white transition-colors cursor-pointer"
+                className="p-1.5 sm:p-2 rounded-lg bg-slate-800 hover:bg-red-600 text-white transition-colors cursor-pointer"
                 aria-label="Close viewer"
               >
                 <X className="w-4 h-4" />
@@ -166,22 +169,26 @@ export const ZoomableImageModal: React.FC<ZoomableImageModalProps> = ({
 
           <div
             onClick={onClose}
-            className="flex-1 overflow-auto p-4 sm:p-8 flex items-center sm:items-start justify-center"
+            className="flex-1 min-h-0 overflow-auto p-1.5 sm:p-4 flex items-center justify-center"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.93 }}
+              initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 360, damping: 28 }}
               onClick={(e) => e.stopPropagation()}
-              style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
-              className="transition-transform duration-150 ease-out max-w-4xl w-full"
+              style={
+                zoom !== 1
+                  ? { transform: `scale(${zoom})`, transformOrigin: 'center center' }
+                  : undefined
+              }
+              className="transition-transform duration-150 ease-out w-full h-full flex items-center justify-center"
             >
               <img
                 src={imageUrl}
                 alt={title}
                 referrerPolicy="no-referrer"
-                className="w-full h-auto rounded-2xl shadow-2xl bg-white"
+                className="max-w-full max-h-full w-auto h-auto object-contain rounded-lg shadow-2xl bg-white"
               />
             </motion.div>
           </div>

@@ -1,5 +1,7 @@
 export type UserRole = 'student' | 'admin';
 
+export type AdminPanelScope = 'library' | 'cyber-sac';
+
 export type MembershipStatus = 'NONE' | 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'DECLINED';
 
 export type Gender = 'Male' | 'Female';
@@ -38,6 +40,7 @@ export interface LibrarySettings {
 export interface PublicUser {
   id: string;
   role: UserRole;
+  adminPanel?: AdminPanelScope;
   fullName: string;
   fatherName: string;
   gender: Gender;
@@ -69,7 +72,7 @@ export interface SeatLock {
 
 export interface SeatView {
   seatNumber: number;
-  section: 'Boys' | 'Girls';
+  section: 'Girls' | 'Admin' | 'Boys';
   status: 'OPEN' | 'BOOKED' | 'LOCKED';
   occupantId?: string;
   occupantName?: string;
@@ -133,6 +136,7 @@ export interface PaymentRecord {
   validTo: string | null;
   createdAt: string;
   confirmedAt: string | null;
+  registrationId?: string | null;
   studentPhotoUrl?: string | null;
   studentAddress?: string | null;
   hasAadhaarKyc?: boolean;
@@ -227,4 +231,114 @@ export interface AdminStats {
     bookedCount: number;
     percentage: number;
   }>;
+}
+
+export type CompetitionCategory = 'Primary' | 'Junior' | 'Senior' | 'Open';
+
+export interface CyberCafeSettings {
+  cafeName: string;
+  cafeTagline: string;
+  cafeEmail: string;
+  cafeHours: string;
+  libraryHoursDisplay: string;
+  googleMapUrl: string;
+  whatsappLink: string;
+  facebookLink: string;
+  instagramLink: string;
+  telegramLink: string;
+  competitionHeading?: string;
+  competitionYear?: string;
+  competitionTitle: string;
+  competitionBannerSub?: string;
+  competitionSubjects?: string;
+  competitionExamDate: string;
+  competitionReportingTime: string;
+  competitionExamTiming: string;
+  competitionExamCenter: string;
+  competitionFormStartAt?: string;
+  competitionFormEndAt?: string;
+  competitionAutoScheduleEnforce?: boolean;
+  competitionIntroNotes?: string;
+  competitionTerms?: string;
+  competitionPhotoInstruction?: string;
+  competitionSchoolIdInstruction?: string;
+  competitionResultInstruction?: string;
+  competitionAdmitInstructions?: string;
+  competitionRollStart?: number;
+  competitionAdmitCardsLive: boolean;
+  competitionStudentFormOpen?: boolean;
+  competitionStaffFormOpen?: boolean;
+  competitionStudentClosedNote?: string;
+  competitionStaffClosedNote?: string;
+  competitionFeeEnabled: boolean;
+  competitionFeeAmount: number;
+  competitionResetEpoch?: string;
+}
+
+export type ExamMode = 'Hindi' | 'English';
+
+export interface CompetitionRegistration {
+  id: string;
+  registrationNo: string;
+  rollNumber: string;
+  fullName: string;
+  fatherName: string;
+  motherName?: string;
+  dob: string;
+  gender: Gender;
+  category: CompetitionCategory;
+  className: string;
+  examMode?: ExamMode;
+  schoolName: string;
+  coachingName?: string;
+  address: string;
+  mobile: string;
+  email: string;
+  photoUrl: string;
+  signatureUrl?: string;
+  schoolIdCardUrl?: string;
+  previousResultUrl?: string;
+  termsAccepted?: boolean;
+  receiptAccessToken?: string;
+  feeAmount: number;
+  paymentStatus: 'FREE' | 'PAID' | 'PENDING';
+  utr: string | null;
+  paymentScreenshotUrl: string | null;
+  admitCardSavedAt?: string;
+  admitCardReleased?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CompetitionStaffRegistration {
+  id: string;
+  staffId: string;
+  fullName: string;
+  bloodGroup?: string;
+  guardianName?: string;
+  role: string;
+  assignedDuty?: string;
+  mobile?: string;
+  email?: string;
+  address: string;
+  photoUrl: string;
+  signatureUrl?: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface StaffPortalAccessInfo {
+  accessId: string;
+  updatedAt: string | null;
+}
+
+export interface CyberCafeInquiry {
+  id: string;
+  customerName: string;
+  mobile: string;
+  serviceCategory: string;
+  details: string;
+  status: 'PENDING' | 'COMPLETED';
+  createdAt: string;
 }

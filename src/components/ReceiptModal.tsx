@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Download, Printer, Share2, User as UserIcon, X } from 'lucide-react';
+import { Download, Printer, Share2, X } from 'lucide-react';
 import {
   addMonthsToDateDisplay,
   buildWhatsAppUrl,
   formatDisplayDate,
   formatMaskedAadhaar,
+  formatSeatCode,
+  getSeatSection,
   numberToIndianWords,
 } from '../lib/api';
+import { useBackStep } from '../lib/backNavigation';
 import type { LibrarySettings, PaymentRecord, Shift } from '../types';
 
 export const OFFICIAL_STAMP_URL = '/assets/aistudio/IMG-20261209-WA0042_1ea0b5c9.jpg';
@@ -87,6 +90,12 @@ function wrapTextLines(
   return lines;
 }
 
+function cleanReceiptField(val?: string | null): string {
+  const s = String(val || '').trim();
+  if (!s || s === '—' || s === '-' || s.toUpperCase() === 'N/A') return '';
+  return s;
+}
+
 async function renderReceiptToPngBlob(
   payment: PaymentRecord,
   settings: LibrarySettings,
@@ -96,9 +105,10 @@ async function renderReceiptToPngBlob(
   const shift = shifts.find((s) => s.id === payment.shiftId);
   const timing = shift ? `${shift.startTime} – ${shift.endTime}` : 'As per schedule';
   const photoUrl = payment.studentPhotoUrl || fallbackPhotoUrl || null;
+  const photoImg = photoUrl ? await loadImageElement(photoUrl) : null;
 
   const W = 780;
-  const H = 1080;
+  const H = photoImg ? 1080 : 840;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -181,8 +191,8 @@ async function renderReceiptToPngBlob(
   const watermarkImg = await loadImageElement(RECEIPT_WATERMARK_URL);
   if (watermarkImg) {
     const cleanWatermark = createTransparentWhiteKnockoutCanvas(watermarkImg, 224, 185);
-    const wmMaxW = 460;
-    const wmMaxH = 460;
+    const wmMaxW = photoImg ? 460 : 380;
+    const wmMaxH = photoImg ? 460 : 380;
     const wmScale = Math.min(wmMaxW / cleanWatermark.width, wmMaxH / cleanWatermark.height);
     const wmW = cleanWatermark.width * wmScale;
     const wmH = cleanWatermark.height * wmScale;
@@ -194,18 +204,17 @@ async function renderReceiptToPngBlob(
     ctx.restore();
   }
 
-  // Student Portrait Frame
-  const frameSize = 210;
-  const frameX = (W - frameSize) / 2;
-  const frameY = 228;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(frameX - 6, frameY - 6, frameSize + 12, frameSize + 12);
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(frameX - 6, frameY - 6, frameSize + 12, frameSize + 12);
-
-  const photoImg = photoUrl ? await loadImageElement(photoUrl) : null;
+  // Student Portrait Frame (Only drawn when student photo was actually uploaded/provided)
   if (photoImg) {
+    const frameSize = 210;
+    const frameX = (W - frameSize) / 2;
+    const frameY = 228;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(frameX - 6, frameY - 6, frameSize + 12, frameSize + 12);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(frameX - 6, frameY - 6, frameSize + 12, frameSize + 12);
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(frameX, frameY, frameSize, frameSize);
@@ -221,19 +230,12 @@ async function renderReceiptToPngBlob(
       dh
     );
     ctx.restore();
-  } else {
-    ctx.fillStyle = '#EAF7EF';
-    ctx.fillRect(frameX, frameY, frameSize, frameSize);
-    ctx.fillStyle = '#0B4F28';
-    ctx.textAlign = 'center';
-    ctx.font = '800 64px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(payment.studentName.charAt(0).toUpperCase(), W / 2, frameY + 128);
   }
 
-  // Detail Rows
+  // Detail Rows (Omit any optional fields that Admin/Student left blank)
   const labelX = 40;
   const valueX = 210;
-  let y = 498;
+  let y = photoImg ? 498 : 264;
   const rowGap = 44;
 
   const drawField = (label: string, value: string, boldVal = false) => {
@@ -246,6 +248,8 @@ async function renderReceiptToPngBlob(
     y += rowGap;
   };
 
+  const guardianText = cleanReceiptField(payment.fatherName);
+  const mobileText = cleanReceiptField(payment.mobile);
   const aadhaarDisplay = formatMaskedAadhaar(payment.aadhaarNumber, payment.hasAadhaarKyc);
   const startBase = payment.validFrom || payment.confirmedAt || payment.createdAt;
   const validFromLabel = formatDisplayDate(startBase);
@@ -253,22 +257,30 @@ async function renderReceiptToPngBlob(
     ? formatDisplayDate(payment.validTo)
     : addMonthsToDateDisplay(startBase, payment.planDuration);
 
-  const studentAddress = (payment.studentAddress || '').trim() || 'Bhaduara, Ghazipur (UP)';
+  const studentAddress = cleanReceiptField(payment.studentAddress);
 
   drawField('Name:', payment.studentName, true);
-  drawField('Guardian:', payment.fatherName || '—');
-  drawField('Contact:', `+91 ${payment.mobile}`);
-  drawField('Aadhar:', aadhaarDisplay);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Address:', labelX, y);
-  ctx.font = '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
-  const addrLines = wrapTextLines(ctx, studentAddress, W - valueX - 40).slice(0, 2);
-  addrLines.forEach((al, idx) => {
-    ctx.fillText(al, valueX, y + idx * 26);
-  });
-  y += Math.max(rowGap, addrLines.length * 26 + 16);
+  if (guardianText) {
+    drawField('Guardian:', guardianText);
+  }
+  if (mobileText) {
+    drawField('Contact:', `+91 ${mobileText}`);
+  }
+  if (aadhaarDisplay) {
+    drawField('Aadhaar:', aadhaarDisplay);
+  }
+  if (studentAddress) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText('Address:', labelX, y);
+    ctx.font = '500 21px "Plus Jakarta Sans", system-ui, sans-serif';
+    const addrLines = wrapTextLines(ctx, studentAddress, W - valueX - 40).slice(0, 2);
+    addrLines.forEach((al, idx) => {
+      ctx.fillText(al, valueX, y + idx * 26);
+    });
+    y += Math.max(rowGap, addrLines.length * 26 + 16);
+  }
 
   // Seat & Shift row
   ctx.textAlign = 'left';
@@ -276,7 +288,7 @@ async function renderReceiptToPngBlob(
   ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText('Seat:', labelX, y);
   ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
-  const seatStr = `#${String(payment.seatNumber).padStart(2, '0')} (${payment.seatNumber <= 40 ? 'Boys' : 'Girls'})`;
+  const seatStr = `${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber)})`;
   ctx.fillText(seatStr, valueX, y);
   const shiftLabelX = valueX + ctx.measureText(seatStr).width + 26;
   ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -347,6 +359,25 @@ async function renderReceiptToPngBlob(
   return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
 }
 
+export async function downloadReceiptPng(
+  payment: PaymentRecord,
+  settings: LibrarySettings,
+  shifts: Shift[],
+  fallbackPhotoUrl?: string | null
+): Promise<boolean> {
+  const blob = await renderReceiptToPngBlob(payment, settings, shifts, fallbackPhotoUrl);
+  if (!blob) return false;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Fee-Receipt-${payment.receiptNo}.png`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return true;
+}
+
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   payment,
   settings,
@@ -354,6 +385,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   fallbackPhotoUrl,
   onClose,
 }) => {
+  useBackStep(Boolean(payment), onClose, 40, 'receipt-modal');
+
   const [busyAction, setBusyAction] = useState<'download' | 'share' | null>(null);
 
   const shift = payment ? shifts.find((s) => s.id === payment.shiftId) : undefined;
@@ -370,9 +403,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       : '[ Cash ]'
     : '';
 
+  const guardianText = payment ? cleanReceiptField(payment.fatherName) : '';
+  const mobileText = payment ? cleanReceiptField(payment.mobile) : '';
   const aadhaarDisplay = payment
     ? formatMaskedAadhaar(payment.aadhaarNumber, payment.hasAadhaarKyc)
-    : 'On File';
+    : '';
   const startBase = payment ? payment.validFrom || payment.confirmedAt || payment.createdAt : null;
   const validFromLabel = formatDisplayDate(startBase);
   const validToLabel = payment
@@ -381,7 +416,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       : addMonthsToDateDisplay(startBase, payment.planDuration)
     : '—';
 
-  const receiptStudentAddress = (payment?.studentAddress || '').trim() || 'Bhaduara, Ghazipur (UP)';
+  const receiptStudentAddress = payment ? cleanReceiptField(payment.studentAddress) : '';
 
   const whatsappText = payment
     ? [
@@ -389,10 +424,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         `Official Fee Receipt — Slip No: ${payment.receiptNo}`,
         `Date: ${formatDisplayDate(payment.confirmedAt || payment.createdAt)}`,
         `Student: ${payment.studentName}`,
-        `Guardian: ${payment.fatherName || '—'}`,
-        `Aadhar: ${aadhaarDisplay}`,
-        `Address: ${receiptStudentAddress}`,
-        `Seat: #${String(payment.seatNumber).padStart(2, '0')} (${payment.seatNumber <= 40 ? 'Boys' : 'Girls'}) · ${payment.shiftName}`,
+        ...(guardianText ? [`Guardian: ${guardianText}`] : []),
+        ...(aadhaarDisplay ? [`Aadhaar: ${aadhaarDisplay}`] : []),
+        ...(receiptStudentAddress ? [`Address: ${receiptStudentAddress}`] : []),
+        `Seat: ${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber)}) · ${payment.shiftName}`,
         `Validity: ${validFromLabel} To ${validToLabel} (${payment.planDuration} Month)`,
         `Amount Paid: Rs. ${payment.amount}/- ${modeTag}`,
         `Library: ${settings.address}`,
@@ -403,16 +438,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     if (!payment || busyAction) return;
     setBusyAction('download');
     try {
-      const blob = await renderReceiptToPngBlob(payment, settings, shifts, fallbackPhotoUrl);
-      if (!blob) return;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Fee-Receipt-${payment.receiptNo}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      await downloadReceiptPng(payment, settings, shifts, fallbackPhotoUrl);
     } finally {
       setBusyAction(null);
     }
@@ -459,19 +485,19 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto print:bg-transparent print:p-0"
+          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4 overflow-hidden print:bg-transparent print:p-0 print:overflow-visible"
         >
           <motion.div
             key={payment.id || payment.receiptNo}
-            initial={{ opacity: 0, scale: 0.92, y: 18 }}
+            initial={{ opacity: 0, scale: 0.94, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={{ type: 'spring', stiffness: 380, damping: 28 }}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 my-4 print:shadow-none print:border-none print:my-0"
+            className="bg-white dark:bg-slate-900 sm:rounded-3xl max-w-xl w-full h-dvh sm:h-auto sm:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden shadow-2xl border border-slate-200 dark:border-slate-800 print:h-auto print:max-h-none print:shadow-none print:border-none"
           >
             {/* Top Dialog Chrome */}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 print:hidden">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-2.5 sm:py-3 border-b border-slate-200 dark:border-slate-800 shrink-0 print:hidden">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Official Library Fee Receipt
@@ -491,7 +517,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Official Paper Fee Receipt */}
-            <div className="p-3 sm:p-4 bg-slate-100/80 dark:bg-slate-950/60 print:p-0 print:bg-white">
+            <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-4 bg-slate-100/80 dark:bg-slate-950/60 print:p-0 print:bg-white print:overflow-visible">
               <div
                 id="printable-receipt"
                 className="bg-white text-slate-950 border-[1.5px] border-slate-800 shadow-sm overflow-hidden select-text"
@@ -541,73 +567,76 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       </span>
                     </div>
 
-                    {/* Centered Student Portrait Box */}
-                    <div className="my-3.5 flex justify-center">
-                      <div className="w-28 h-28 sm:w-32 sm:h-32 bg-white p-1 border border-slate-700 shadow-xs flex items-center justify-center overflow-hidden">
-                        {studentPhoto ? (
+                    {/* Centered Student Portrait Box (Omitted if student has no uploaded photo) */}
+                    {studentPhoto && (
+                      <div className="my-3.5 flex justify-center">
+                        <div className="w-28 h-28 sm:w-32 sm:h-32 bg-white p-1 border border-slate-700 shadow-xs flex items-center justify-center overflow-hidden">
                           <img
                             src={studentPhoto}
                             alt={payment.studentName}
                             className="w-full h-full object-cover"
                           />
-                        ) : (
-                          <div className="w-full h-full bg-[#EAF7EF] flex flex-col items-center justify-center text-[#0B4F28]">
-                            <UserIcon className="w-10 h-10 opacity-75" />
-                            <span className="text-[10px] font-bold mt-1 uppercase tracking-wider">Student Photo</span>
-                          </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
-                    {/* Details Table */}
-                    <div className="space-y-1.5 text-xs sm:text-[13.5px] leading-snug text-slate-950">
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
+                    {/* Details Table (Unfilled optional fields are automatically omitted) */}
+                    <div className={`space-y-1.5 text-xs sm:text-[13.5px] leading-snug text-slate-950 ${!studentPhoto ? 'mt-3' : ''}`}>
+                      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
                         <span className="font-bold">Name:</span>
-                        <span className="font-bold">{payment.studentName}</span>
+                        <span className="font-bold break-words">{payment.studentName}</span>
                       </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
-                        <span className="font-bold">Guardian:</span>
-                        <span className="font-medium">{payment.fatherName || '—'}</span>
-                      </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
-                        <span className="font-bold">Contact:</span>
-                        <span className="font-mono-num font-medium">+91 {payment.mobile}</span>
-                      </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
-                        <span className="font-bold">Aadhar:</span>
-                        <span className="font-mono-num font-semibold">
-                          {aadhaarDisplay}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
-                        <span className="font-bold">Address:</span>
-                        <span className="font-medium break-words">{receiptStudentAddress}</span>
-                      </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
-                        <span className="font-bold">Seat:</span>
-                        <span className="font-medium">
+                      {guardianText && (
+                        <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
+                          <span className="font-bold">Guardian:</span>
+                          <span className="font-medium break-words">{guardianText}</span>
+                        </div>
+                      )}
+                      {mobileText && (
+                        <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
+                          <span className="font-bold">Contact:</span>
+                          <span className="font-mono-num font-medium">+91 {mobileText}</span>
+                        </div>
+                      )}
+                      {aadhaarDisplay && (
+                        <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
+                          <span className="font-bold">Aadhaar:</span>
                           <span className="font-mono-num font-semibold">
-                            #{String(payment.seatNumber).padStart(2, '0')} ({payment.seatNumber <= 40 ? 'Boys' : 'Girls'})
+                            {aadhaarDisplay}
+                          </span>
+                        </div>
+                      )}
+                      {receiptStudentAddress && (
+                        <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
+                          <span className="font-bold">Address:</span>
+                          <span className="font-medium break-words">{receiptStudentAddress}</span>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
+                        <span className="font-bold">Seat:</span>
+                        <span className="font-medium break-words">
+                          <span className="font-mono-num font-semibold">
+                            {formatSeatCode(payment.seatNumber)} ({getSeatSection(payment.seatNumber)})
                           </span>
                           <span className="mx-2 font-bold">Shift / Batch:</span>
                           <span className="font-semibold">{payment.shiftName}</span>
                         </span>
                       </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
+                      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
                         <span className="font-bold">Timing:</span>
-                        <span className="font-mono-num font-medium">{timing}</span>
+                        <span className="font-mono-num font-medium break-words">{timing}</span>
                       </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2">
+                      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2">
                         <span className="font-bold">Duration:</span>
-                        <span className="font-mono-num font-extrabold">
+                        <span className="font-mono-num font-extrabold break-words">
                           {validFromLabel} To {validToLabel} ({payment.planDuration} Mo)
                         </span>
                       </div>
-                      <div className="grid grid-cols-[88px_1fr] sm:grid-cols-[96px_1fr] gap-2 pt-0.5">
+                      <div className="grid grid-cols-[84px_minmax(0,1fr)] sm:grid-cols-[96px_minmax(0,1fr)] gap-2 pt-0.5">
                         <span className="font-bold">Rupees:</span>
-                        <div>
-                          <p className="font-medium">{numberToIndianWords(payment.amount)}</p>
-                          <p className="font-extrabold text-[11px] sm:text-xs tracking-wide mt-0.5">
+                        <div className="min-w-0">
+                          <p className="font-medium break-words">{numberToIndianWords(payment.amount)}</p>
+                          <p className="font-extrabold text-[11px] sm:text-xs tracking-wide mt-0.5 break-words">
                             {modeTag}
                           </p>
                         </div>

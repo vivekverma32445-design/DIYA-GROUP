@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Armchair,
-  CalendarCheck,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
   CreditCard,
   Database,
+  Download,
   Edit3,
   Eye,
   GraduationCap,
@@ -43,15 +44,23 @@ import {
   compressAndUploadImage,
   formatAadhaarNumberInput,
   formatDisplayDate,
-  formatDuration,
   formatIstTime,
+  formatSeatCode,
   getDaysRemaining,
-  getIstToday,
+  getSeatSectionLabel,
+  isAdminReservedSeat,
+  isBoysPublicSeat,
+  isGirlsPublicSeat,
+  subscribeLiveSync,
 } from '../lib/api';
+import {
+  getSavedAdminTab,
+  saveAdminTab,
+} from '../lib/appState';
+import { useBackStep } from '../lib/backNavigation';
 import type {
   AdminStats,
   Announcement,
-  AttendanceRecord,
   Complaint,
   Gender,
   LibrarySettings,
@@ -65,7 +74,7 @@ import type {
 } from '../types';
 import { BrandLogo } from './BrandLogo';
 import { QrCodeDisplay } from './QrComponents';
-import { ReceiptModal } from './ReceiptModal';
+import { downloadReceiptPng, ReceiptModal } from './ReceiptModal';
 import { SeatGrid } from './SeatGrid';
 import { ZoomableImageModal } from './ZoomableImageModal';
 
@@ -78,7 +87,6 @@ type AdminTab =
   | 'students'
   | 'seats'
   | 'shifts'
-  | 'attendance'
   | 'payments'
   | 'complaints';
 
@@ -89,7 +97,6 @@ interface AdminOverviewPayload {
   students: PublicUser[];
   registrationRequests: RegistrationRequest[];
   payments: PaymentRecord[];
-  attendance: AttendanceRecord[];
   complaints: Complaint[];
   announcements: Announcement[];
   passwordRequests: PasswordRequest[];
@@ -112,18 +119,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   onLogout,
   onSwitchToWelcome,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('dashboard');
+  const [tab, setTab] = useState<AdminTab>(() => getSavedAdminTab());
   const [data, setData] = useState<AdminOverviewPayload | null>(null);
   const [settings, setSettings] = useState<LibrarySettings>(initialSettings);
   const [shifts, setShifts] = useState<Shift[]>(initialShifts);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Verifications Tab
-  const [verifSubTab, setVerifSubTab] = useState<'ADMISSIONS' | 'UPI'>('ADMISSIONS');
-  const [verifFilter, setVerifFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'DECLINED'>('PENDING');
+  const [verifFilter, setVerifFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'DECLINED'>('ALL');
   const [verifSearch, setVerifSearch] = useState('');
-  const [declineModal, setDeclineModal] = useState<{ type: 'REG' | 'UPI'; id: string; name: string } | null>(null);
+  const [declineModal, setDeclineModal] = useState<{ id: string; name: string } | null>(null);
   const [declineReason, setDeclineReason] = useState('');
+  const [processingRegId, setProcessingRegId] = useState<string | null>(null);
+  const [downloadingRegId, setDownloadingRegId] = useState<string | null>(null);
 
   // Passwords Tab
   const [pwdFilter, setPwdFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
@@ -154,10 +162,36 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     password: '',
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
     planDuration: 1 as 1 | 2 | 3,
-    seatNumber: 1,
+    seatNumber: 41,
     paymentMethod: 'CASH' as 'CASH' | 'UPI',
   });
   const [editStudent, setEditStudent] = useState<PublicUser | null>(null);
+
+  // Offline Seat Allotment & Optional Direct Admission Modal (No QR Required)
+  const [allotModalOpen, setAllotModalOpen] = useState(false);
+  const [allotShowAllStudents, setAllotShowAllStudents] = useState(false);
+  const [allotShiftSeats, setAllotShiftSeats] = useState<SeatView[]>([]);
+  const [allottingSeat, setAllottingSeat] = useState(false);
+  const [allotUploading, setAllotUploading] = useState<null | 'aadhaarFront' | 'aadhaarBack' | 'photo' | 'upi'>(null);
+  const [allotForm, setAllotForm] = useState({
+    studentId: '',
+    fullName: '',
+    fatherName: '',
+    gender: 'Male' as Gender,
+    email: '',
+    address: '',
+    aadhaarFrontUrl: '',
+    aadhaarBackUrl: '',
+    aadhaarNumber: '',
+    photoUrl: '',
+    shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
+    planDuration: 1 as 1 | 2 | 3,
+    seatNumber: 13,
+    amount: initialShifts[0]?.fee1Month || 500,
+    method: 'CASH' as 'CASH' | 'UPI',
+    utr: '',
+    paymentScreenshotUrl: '',
+  });
 
   // Seats Tab
   const [seatShiftId, setSeatShiftId] = useState<ShiftId>(initialShifts[0]?.id || 'shift_1');
@@ -166,11 +200,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   // Shifts Tab
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
-
-  // Attendance Tab
-  const [attSearch, setAttSearch] = useState('');
-  const [attStatusFilter, setAttStatusFilter] = useState<'ALL' | 'INSIDE' | 'COMPLETED'>('ALL');
-  const [attDateFilter, setAttDateFilter] = useState<string>('ALL');
 
   // Payments Tab
   const [paySearch, setPaySearch] = useState('');
@@ -184,7 +213,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     studentId: '',
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
     planDuration: 1 as 1 | 2 | 3,
-    seatNumber: 1,
+    seatNumber: 41,
     amount: 500,
     method: 'CASH' as 'CASH' | 'UPI',
   });
@@ -226,14 +255,47 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   }, []);
 
   useEffect(() => {
+    saveAdminTab(tab);
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
+
+  // Step-by-step back navigation across tabs & modals
+  useBackStep(tab !== 'dashboard', () => setTab('dashboard'), 20, 'admin-console-tab');
+  useBackStep(declineModal !== null, () => setDeclineModal(null), 40, 'admin-decline-modal');
+  useBackStep(annModalOpen, () => setAnnModalOpen(false), 40, 'admin-announcement-modal');
+  useBackStep(addStudentOpen, () => setAddStudentOpen(false), 40, 'admin-add-student-modal');
+  useBackStep(allotModalOpen, () => setAllotModalOpen(false), 40, 'admin-allot-offline-modal');
+  useBackStep(editStudent !== null, () => setEditStudent(null), 40, 'admin-edit-student-modal');
+  useBackStep(inspectSeat !== null, () => setInspectSeat(null), 40, 'admin-inspect-seat-modal');
+  useBackStep(editingShift !== null, () => setEditingShift(null), 40, 'admin-edit-shift-modal');
+  useBackStep(upiEditorOpen, () => setUpiEditorOpen(false), 40, 'admin-upi-modal');
+  useBackStep(wifiEditorOpen, () => setWifiEditorOpen(false), 40, 'admin-wifi-modal');
+  useBackStep(collectCashOpen, () => setCollectCashOpen(false), 40, 'admin-collect-cash-modal');
+  useBackStep(replyModal !== null, () => setReplyModal(null), 40, 'admin-reply-modal');
+  useBackStep(confirmResetOpen, () => setConfirmResetOpen(false), 40, 'admin-reset-modal');
+  useBackStep(adminPassModal, () => setAdminPassModal(false), 40, 'admin-password-modal');
+
+  useEffect(() => {
     void loadOverview();
-    const es = new EventSource('/api/events');
-    es.onmessage = () => {
+    const stopSync = subscribeLiveSync(() => {
       void loadOverview();
       void loadSeatMap(seatShiftId);
+    });
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void loadOverview();
+        void loadSeatMap(seatShiftId);
+      }
     };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
     return () => {
-      es.close();
+      stopSync();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
     };
   }, [loadOverview, loadSeatMap, seatShiftId]);
 
@@ -245,67 +307,221 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const students = data?.students || [];
   const registrationRequests = data?.registrationRequests || [];
   const payments = data?.payments || [];
-  const attendance = data?.attendance || [];
   const complaints = data?.complaints || [];
   const announcements = data?.announcements || [];
   const passwordRequests = data?.passwordRequests || [];
 
+  useEffect(() => {
+    if (!allotModalOpen) return;
+    let active = true;
+    apiRequest<{ seats: SeatView[] }>(`/api/admin/seats?shiftId=${allotForm.shiftId}`)
+      .then((res) => {
+        if (!active) return;
+        setAllotShiftSeats(res.seats);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [allotModalOpen, allotForm.shiftId]);
+
+  const unseatedStudents = useMemo(
+    () =>
+      students.filter(
+        (s) =>
+          s.seatNumber == null ||
+          s.membershipStatus === 'NONE' ||
+          s.membershipStatus === 'DECLINED'
+      ),
+    [students]
+  );
+
+  const buildAllotDraftFromStudent = (
+    st?: PublicUser | null,
+    opts?: { seatNumber?: number; shiftId?: ShiftId }
+  ) => {
+    const chosenShiftId = opts?.shiftId || st?.shiftId || shifts[0]?.id || 'shift_1';
+    const sh = shifts.find((s) => s.id === chosenShiftId) || shifts[0];
+    const cleanText = (v?: string | null) => {
+      const s = String(v || '').trim();
+      return !s || s === '—' || s === '-' || s.toUpperCase() === 'N/A' ? '' : s;
+    };
+    return {
+      studentId: st?.id || '',
+      fullName: st?.fullName || '',
+      fatherName: cleanText(st?.fatherName),
+      gender: (st?.gender === 'Female' ? 'Female' : 'Male') as Gender,
+      email: st?.email || '',
+      address: cleanText(st?.address),
+      aadhaarFrontUrl: st?.aadhaarFrontUrl || st?.aadhaarUrl || '',
+      aadhaarBackUrl: st?.aadhaarBackUrl || '',
+      aadhaarNumber: st?.aadhaarNumber ? formatAadhaarNumberInput(st.aadhaarNumber) : '',
+      photoUrl: st?.photoUrl || '',
+      shiftId: sh?.id || 'shift_1',
+      planDuration: 1 as 1 | 2 | 3,
+      seatNumber: opts?.seatNumber ?? 13,
+      amount: calculateShiftFee(sh, 1),
+      method: 'CASH' as 'CASH' | 'UPI',
+      utr: '',
+      paymentScreenshotUrl: '',
+    };
+  };
+
+  const openAllotOfflineModal = (opts?: {
+    student?: PublicUser;
+    seatNumber?: number;
+    shiftId?: ShiftId;
+  }) => {
+    const defaultUnseated = opts?.student || unseatedStudents[0] || students[0];
+    setAllotShowAllStudents(!opts?.student && unseatedStudents.length === 0);
+    setAllotUploading(null);
+    setAllotForm(buildAllotDraftFromStudent(defaultUnseated, opts));
+    setAllotModalOpen(true);
+  };
+
+  const handleAllotFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'aadhaarFront' | 'aadhaarBack' | 'photo' | 'upi'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAllotUploading(kind);
+    try {
+      const prefixMap = {
+        aadhaarFront: 'aadhaar-front',
+        aadhaarBack: 'aadhaar-back',
+        photo: 'student-photo',
+        upi: 'upi-proof',
+      } as const;
+      const url = await compressAndUploadImage(
+        file,
+        prefixMap[kind],
+        kind === 'photo' ? 720 : 1200
+      );
+      setAllotForm((prev) => ({
+        ...prev,
+        ...(kind === 'aadhaarFront'
+          ? { aadhaarFrontUrl: url }
+          : kind === 'aadhaarBack'
+          ? { aadhaarBackUrl: url }
+          : kind === 'photo'
+          ? { photoUrl: url }
+          : { paymentScreenshotUrl: url }),
+      }));
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Failed to upload image.');
+    } finally {
+      setAllotUploading(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleAllotOfflineSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allotForm.studentId || allottingSeat) return;
+
+    const cleanEmail = allotForm.email.trim();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showToast('err', 'Please enter a valid Email address or leave Email blank.');
+      return;
+    }
+    const aadhaarDigits = allotForm.aadhaarNumber.replace(/\D/g, '');
+    if (aadhaarDigits.length > 0 && aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
+      showToast('err', 'Aadhaar number must be 12 (or 16 VID) digits if filled.');
+      return;
+    }
+
+    setAllottingSeat(true);
+    try {
+      const res = await apiRequest<{ student: PublicUser; payment: PaymentRecord }>(
+        `/api/admin/students/${allotForm.studentId}/allot-seat`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            shiftId: allotForm.shiftId,
+            planDuration: allotForm.planDuration,
+            seatNumber: allotForm.seatNumber,
+            amount: allotForm.amount,
+            method: allotForm.method,
+            utr: allotForm.method === 'UPI' && allotForm.utr.trim() ? allotForm.utr.trim() : null,
+            paymentScreenshotUrl:
+              allotForm.method === 'UPI' && allotForm.paymentScreenshotUrl
+                ? allotForm.paymentScreenshotUrl
+                : null,
+            fullName: allotForm.fullName.trim() || undefined,
+            fatherName: allotForm.fatherName.trim(),
+            gender: allotForm.gender,
+            email: cleanEmail,
+            address: allotForm.address.trim(),
+            aadhaarFrontUrl: allotForm.aadhaarFrontUrl || null,
+            aadhaarBackUrl: allotForm.aadhaarBackUrl || null,
+            aadhaarNumber: aadhaarDigits || null,
+            photoUrl: allotForm.photoUrl || null,
+          }),
+        }
+      );
+      setAllotModalOpen(false);
+      showToast(
+        'ok',
+        `Seat ${formatSeatCode(res.student.seatNumber)} allotted to ${res.student.fullName} & receipt generated!`
+      );
+      await loadOverview();
+      await loadSeatMap(seatShiftId);
+      if (allotForm.shiftId !== seatShiftId) {
+        await loadSeatMap(allotForm.shiftId);
+      }
+      if (res.payment) setReceiptPayment(res.payment);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Offline seat allotment failed.');
+    } finally {
+      setAllottingSeat(false);
+    }
+  };
+
   // Handlers
   const handleApproveRegistration = async (id: string) => {
+    if (processingRegId) return;
+    setProcessingRegId(id);
     try {
       const res = await apiRequest<{ registration: RegistrationRequest; payment: PaymentRecord }>(
         `/api/admin/registrations/${id}/approve`,
         { method: 'POST' }
       );
-      showToast('ok', 'Registration approved! Seat allotted and official receipt generated.');
+      const seatTag = formatSeatCode(res.registration?.seatNumber);
+      showToast(
+        'ok',
+        `Approved! Seat ${seatTag} allotted to ${res.registration?.fullName || 'student'} & official receipt generated.`
+      );
       await loadOverview();
       await loadSeatMap(seatShiftId);
+      if (res.registration?.shiftId && res.registration.shiftId !== seatShiftId) {
+        await loadSeatMap(res.registration.shiftId);
+      }
       if (res.payment) setReceiptPayment(res.payment);
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Approval conflict!');
+    } finally {
+      setProcessingRegId(null);
     }
   };
 
   const handleConfirmDecline = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!declineModal) return;
+    if (!declineModal || processingRegId) return;
+    setProcessingRegId(declineModal.id);
     try {
-      if (declineModal.type === 'REG') {
-        await apiRequest(`/api/admin/registrations/${declineModal.id}/decline`, {
-          method: 'POST',
-          body: JSON.stringify({ reason: declineReason }),
-        });
-        showToast('ok', 'Registration declined and student notified.');
-      } else {
-        await apiRequest(`/api/admin/payments/${declineModal.id}/verify`, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'DECLINE', reason: declineReason }),
-        });
-        showToast('ok', 'UPI payment declined.');
-      }
+      await apiRequest(`/api/admin/registrations/${declineModal.id}/decline`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: declineReason }),
+      });
+      showToast('ok', `Admission request for ${declineModal.name} declined and saved in record.`);
       setDeclineModal(null);
       setDeclineReason('');
       await loadOverview();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Action failed.');
-    }
-  };
-
-  const handleConfirmUpi = async (id: string) => {
-    try {
-      const res = await apiRequest<{ payment: PaymentRecord }>(
-        `/api/admin/payments/${id}/verify`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ action: 'CONFIRM' }),
-        }
-      );
-      showToast('ok', 'UPI payment verified and official receipt generated.');
-      await loadOverview();
-      await loadSeatMap(seatShiftId);
-      if (res.payment) setReceiptPayment(res.payment);
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setProcessingRegId(null);
     }
   };
 
@@ -361,48 +577,67 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const verifCounts = useMemo(
+    () => ({
+      ALL: registrationRequests.length,
+      PENDING: registrationRequests.filter((r) => r.status === 'PENDING').length,
+      APPROVED: registrationRequests.filter((r) => r.status === 'APPROVED').length,
+      DECLINED: registrationRequests.filter((r) => r.status === 'DECLINED').length,
+    }),
+    [registrationRequests]
+  );
+
   const filteredRegistrations = useMemo(() => {
-    return registrationRequests.filter((r) => {
+    const q = verifSearch.trim().toLowerCase().replace(/^#/, '');
+    const list = registrationRequests.filter((r) => {
       if (verifFilter !== 'ALL' && r.status !== verifFilter) return false;
-      if (verifSearch.trim()) {
-        const q = verifSearch.toLowerCase();
+      if (q) {
         return (
           r.fullName.toLowerCase().includes(q) ||
+          (r.fatherName || '').toLowerCase().includes(q) ||
           r.mobile.includes(q) ||
+          (r.email || '').toLowerCase().includes(q) ||
           (r.utr || '').toLowerCase().includes(q) ||
+          (r.aadhaarNumber || '').includes(q) ||
+          formatSeatCode(r.seatNumber).toLowerCase().includes(q) ||
+          String(r.seatNumber).padStart(2, '0').includes(q) ||
           String(r.seatNumber).includes(q)
         );
       }
       return true;
     });
+    return [...list].sort((a, b) => {
+      if (verifFilter === 'ALL') {
+        const aPending = a.status === 'PENDING' ? 0 : 1;
+        const bPending = b.status === 'PENDING' ? 0 : 1;
+        if (aPending !== bPending) return aPending - bPending;
+      }
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
   }, [registrationRequests, verifFilter, verifSearch]);
 
-  const filteredUpiPayments = useMemo(() => {
-    const upiStatus = verifFilter === 'APPROVED' ? 'CONFIRMED' : verifFilter;
-    return payments
-      .filter((p) => p.method === 'UPI')
-      .filter((p) => (upiStatus === 'ALL' ? true : p.status === upiStatus))
-      .filter((p) => {
-        if (!verifSearch.trim()) return true;
-        const q = verifSearch.toLowerCase();
-        return (
-          p.studentName.toLowerCase().includes(q) ||
-          p.mobile.includes(q) ||
-          (p.utr || '').toLowerCase().includes(q) ||
-          String(p.seatNumber).includes(q)
-        );
-      });
-  }, [payments, verifFilter, verifSearch]);
+  const dueStudentsCount = useMemo(() => {
+    return students.filter((s) => {
+      const dLeft = getDaysRemaining(s.membershipExpiryDate);
+      return dLeft != null && dLeft <= 5;
+    }).length;
+  }, [students]);
 
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
-      if (studentShiftFilter !== 'ALL' && s.shiftId !== studentShiftFilter) return false;
+      if (studentShiftFilter === 'DUE_SOON') {
+        const dLeft = getDaysRemaining(s.membershipExpiryDate);
+        if (dLeft == null || dLeft > 5) return false;
+      } else if (studentShiftFilter !== 'ALL' && s.shiftId !== studentShiftFilter) {
+        return false;
+      }
       if (studentSearch.trim()) {
-        const q = studentSearch.toLowerCase();
+        const q = studentSearch.toLowerCase().replace(/^#/, '');
         return (
           s.fullName.toLowerCase().includes(q) ||
           s.id.toLowerCase().includes(q) ||
           s.mobile.includes(q) ||
+          formatSeatCode(s.seatNumber).toLowerCase().includes(q) ||
           String(s.seatNumber || '').includes(q)
         );
       }
@@ -410,41 +645,47 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     });
   }, [students, studentShiftFilter, studentSearch]);
 
-  const uniqueAttDates = useMemo(() => {
-    return Array.from(new Set(attendance.map((a) => a.date))).sort().reverse().slice(0, 6);
-  }, [attendance]);
+  const buildSeatExpiryReminderUrl = useCallback(
+    (opts: {
+      name: string;
+      mobile: string;
+      seatNumber?: number | null;
+      shiftName?: string | null;
+      expiryDate?: string | null;
+      daysLeft?: number | null;
+    }) => {
+      const seatLabel = opts.seatNumber ? `Seat ${formatSeatCode(opts.seatNumber)}` : 'library seat';
+      const shiftPart = opts.shiftName ? ` (${opts.shiftName})` : '';
+      const expDateLabel = opts.expiryDate ? formatDisplayDate(opts.expiryDate) : '';
 
-  const filteredAttendance = useMemo(() => {
-    return attendance.filter((a) => {
-      if (attStatusFilter !== 'ALL' && a.status !== attStatusFilter) return false;
-      if (attDateFilter !== 'ALL' && a.date !== attDateFilter) return false;
-      if (attSearch.trim()) {
-        const q = attSearch.toLowerCase();
-        return (
-          a.studentName.toLowerCase().includes(q) ||
-          a.mobile.includes(q) ||
-          String(a.seatNumber || '').includes(q)
-        );
+      let msg = '';
+      if (opts.expiryDate && opts.daysLeft != null && opts.daysLeft < 0) {
+        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} ki validity ${expDateLabel} ko expire ho chuki hai (${Math.abs(opts.daysLeft)} din overdue). Kripya apni seat renew / book karein.`;
+      } else if (opts.expiryDate && opts.daysLeft === 0) {
+        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} aaj (${expDateLabel}) ko expire ho jayegi. Kripya apni seat renew / book karein.`;
+      } else if (opts.expiryDate) {
+        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} ${expDateLabel} ko expire ho jayegi${opts.daysLeft != null ? ` (${opts.daysLeft} din baad)` : ''}. Kripya apni seat renew / book karein.`;
+      } else {
+        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Kripya apni library seat jaldi book / renew karein.`;
       }
-      return true;
-    });
-  }, [attendance, attStatusFilter, attDateFilter, attSearch]);
-
-  const today = getIstToday();
+      return buildWhatsAppUrl(opts.mobile, msg);
+    },
+    [settings.libraryName]
+  );
 
   return (
     <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100 pb-12">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#DCE8DF] dark:border-slate-800">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#DCE8DF] dark:border-slate-800 print:hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <BrandLogo customLogoUrl={settings.customLogoUrl} size="sm" />
+            <BrandLogo customLogoUrl={settings.customLogoUrl} variant="library" size="sm" />
             <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {settings.libraryName}
               </h1>
               <p className="text-[11px] font-medium text-[#0B4F28] dark:text-emerald-400 truncate">
-                Admin Management Console
+                DIYA&apos;S GROUP · Digital Library Admin Console
               </p>
             </div>
           </div>
@@ -456,7 +697,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#BFE2CB] dark:border-emerald-800 bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold hover:bg-[#D5EFE0] transition-colors whitespace-nowrap cursor-pointer"
             >
               <GraduationCap className="w-3.5 h-3.5" />
-              Student App
+              Group Home
             </button>
             <button
               type="button"
@@ -469,7 +710,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           </div>
         </div>
 
-        {/* Single-Line Horizontal Tab Bar */}
+        {/* Single-Line Horizontal Tab Bar (Digital Library Admin) */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 border-t border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-1 h-12">
             {(
@@ -478,7 +719,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 {
                   id: 'verifications',
                   label: 'Verifications',
-                  badge: (stats?.pendingRegistrations || 0) + (stats?.pendingUpiVerifications || 0),
+                  badge: stats?.pendingRegistrations || 0,
                 },
                 { id: 'qr', label: 'QR Codes' },
                 {
@@ -487,10 +728,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   badge: stats?.pendingPasswordRequests || 0,
                 },
                 { id: 'announcements', label: 'Announcements' },
-                { id: 'students', label: 'Students' },
+                { id: 'students', label: 'Students', badge: dueStudentsCount },
                 { id: 'seats', label: 'Seats' },
                 { id: 'shifts', label: 'Shifts' },
-                { id: 'attendance', label: 'Attendance & QR' },
                 { id: 'payments', label: 'Payments' },
                 { id: 'complaints', label: 'Complaints', badge: stats?.pendingComplaints || 0 },
               ] as Array<{ id: AdminTab; label: string; badge?: number }>
@@ -525,7 +765,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
       {/* Toast Notification */}
       {toast && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 animate-toast-pop">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 animate-toast-pop print:hidden">
           <div
             className={`p-3.5 rounded-2xl border text-sm font-semibold flex items-center justify-between gap-3 shadow-sm ${
               toast.type === 'ok'
@@ -554,15 +794,27 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   Manage Smarter. Grow Better. · {settings.address}
                 </p>
               </div>
-              {stats.pendingRegistrations + stats.pendingUpiVerifications > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTab('verifications')}
-                  className="self-start sm:self-auto px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
-                >
-                  Review {stats.pendingRegistrations + stats.pendingUpiVerifications} Pending Verification(s) →
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {unseatedStudents.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openAllotOfflineModal()}
+                    className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <Armchair className="w-4 h-4" />
+                    Offline Seat Allotment ({unseatedStudents.length} Waiting)
+                  </button>
+                )}
+                {stats.pendingRegistrations > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('verifications')}
+                    className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Review {stats.pendingRegistrations} Pending Admission{stats.pendingRegistrations > 1 ? 's' : ''} →
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* 4 KPI Cards */}
@@ -579,17 +831,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                  <CalendarCheck className="w-6 h-6" />
+              <button
+                type="button"
+                onClick={() => {
+                  setStudentShiftFilter('DUE_SOON');
+                  setTab('students');
+                }}
+                className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 hover:border-amber-300 p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
                 </div>
                 <div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Present Today</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Due / Expiring Soon</p>
                   <p className="font-mono-num text-2xl font-extrabold text-slate-900 dark:text-white">
-                    {stats.presentToday}
+                    {dueStudentsCount}
                   </p>
                 </div>
-              </div>
+              </button>
 
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 flex items-center gap-4">
                 <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
@@ -703,14 +962,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           accept="image/*"
                           onChange={async (e) => {
                             const f = e.target.files?.[0];
+                            e.target.value = '';
                             if (!f) return;
-                            const url = await compressAndUploadImage(f, 'facility', 1600);
-                            await apiRequest('/api/admin/settings', {
-                              method: 'PUT',
-                              body: JSON.stringify({ facilityCardUrl: url }),
-                            });
-                            showToast('ok', 'Official Library Facilities Card updated!');
-                            await loadOverview();
+                            try {
+                              const url = await compressAndUploadImage(f, 'facility', 1600);
+                              await apiRequest('/api/admin/settings', {
+                                method: 'PUT',
+                                body: JSON.stringify({ facilityCardUrl: url }),
+                              });
+                              showToast('ok', 'Official Library Facilities Card updated!');
+                              await loadOverview();
+                            } catch (err) {
+                              showToast(
+                                'err',
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Failed to update facilities card.'
+                              );
+                            }
                           }}
                           className="hidden"
                         />
@@ -762,20 +1031,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
 
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Clean completed attendance logs and resolved complaints older than 60 days, or reset the database to a fresh slate for a new session.
+                    Clean resolved complaints older than 60 days, or reset the database to a fresh slate for a new session.
                   </p>
 
                   <div className="space-y-2.5">
                     <button
                       type="button"
                       onClick={async () => {
-                        const res = await apiRequest<{ removedAttendance: number; removedComplaints: number }>(
+                        const res = await apiRequest<{ removedComplaints: number }>(
                           '/api/admin/maintenance/clean-old',
                           { method: 'POST' }
                         );
                         showToast(
                           'ok',
-                          `Cleaned ${res.removedAttendance} old attendance logs and ${res.removedComplaints} old resolved complaints.`
+                          `Cleaned ${res.removedComplaints} old resolved complaint(s).`
                         );
                         await loadOverview();
                       }}
@@ -830,41 +1099,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           </div>
         )}
 
-        {/* 2. VERIFICATIONS (Admission QR Requests + Manual UPI Verifications) */}
+        {/* 2. VERIFICATIONS (Unified QR Admission Records & Receipts) */}
         {tab === 'verifications' && (
           <div className="space-y-5 animate-view-enter">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-2xl font-extrabold">
-                  Admission & UPI Verifications
+                  Admission Verifications
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Review QR-verified student admissions (Aadhaar + Photo) and Manual UPI UTR requests
+                  Review QR-verified student admissions (Aadhaar + Photo + Payment), allot seats, track declined requests, and download fee receipts.
                 </p>
               </div>
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
-                <button
-                  type="button"
-                  onClick={() => setVerifSubTab('ADMISSIONS')}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    verifSubTab === 'ADMISSIONS'
-                      ? 'bg-[#0B4F28] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  QR Admissions ({registrationRequests.filter((r) => r.status === 'PENDING').length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVerifSubTab('UPI')}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    verifSubTab === 'UPI'
-                      ? 'bg-[#0B4F28] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  UPI Payments ({payments.filter((p) => p.method === 'UPI' && p.status === 'PENDING').length})
-                </button>
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 text-xs font-bold text-[#0B4F28] dark:text-emerald-400 self-start">
+                <span>Total Records: {verifCounts.ALL}</span>
+                {verifCounts.PENDING > 0 && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 font-mono-num">
+                    {verifCounts.PENDING} Pending
+                  </span>
+                )}
               </div>
             </div>
 
@@ -875,40 +1128,145 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   type="text"
                   value={verifSearch}
                   onChange={(e) => setVerifSearch(e.target.value)}
-                  placeholder="Search by student name, mobile, UTR, or seat..."
+                  placeholder="Search by student name, mobile, UTR, Aadhaar, or seat..."
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm"
                 />
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {(['PENDING', 'ALL', 'APPROVED', 'DECLINED'] as const).map((f) => (
+                {(['ALL', 'PENDING', 'APPROVED', 'DECLINED'] as const).map((f) => (
                   <button
                     key={f}
                     type="button"
                     onClick={() => setVerifFilter(f)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 ${
                       verifFilter === f
                         ? 'bg-[#0B4F28] text-white'
                         : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    {f === 'APPROVED' && verifSubTab === 'UPI' ? 'CONFIRMED' : f}
+                    <span>{f}</span>
+                    <span
+                      className={`font-mono-num text-[11px] px-1.5 py-0.5 rounded-md ${
+                        verifFilter === f
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {verifCounts[f]}
+                    </span>
                   </button>
                 ))}
               </div>
             </div>
 
-            {verifSubTab === 'ADMISSIONS' ? (
-              filteredRegistrations.length === 0 ? (
-                <div className="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
-                  <CheckCircle2 className="w-10 h-10 text-[#0B4F28] mx-auto mb-2" />
-                  <p className="font-bold text-slate-900 dark:text-white">No admission requests found</p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    QR-scanned student registration requests will appear here for verification.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  {filteredRegistrations.map((reg) => (
+            {filteredRegistrations.length === 0 ? (
+              <div className="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+                <CheckCircle2 className="w-10 h-10 text-[#0B4F28] mx-auto mb-2" />
+                <p className="font-bold text-slate-900 dark:text-white">
+                  {verifFilter === 'ALL'
+                    ? 'No admission requests found'
+                    : `No ${verifFilter.toLowerCase()} admission requests`}
+                </p>
+                <p className="text-xs text-slate-500 mt-1">
+                  {verifSearch.trim()
+                    ? 'Try clearing your search filter to see all admission records.'
+                    : 'QR-scanned student registration requests will appear here and remain saved in records.'}
+                </p>
+                {(verifFilter !== 'ALL' && registrationRequests.length > 0) || verifSearch.trim() ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVerifFilter('ALL');
+                      setVerifSearch('');
+                    }}
+                    className="mt-4 px-4 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                  >
+                    Show All Records ({registrationRequests.length})
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {filteredRegistrations.map((reg) => {
+                  const matchedReceipt =
+                    reg.status === 'APPROVED'
+                      ? payments.find(
+                          (pay) => pay.registrationId === reg.id && pay.status === 'CONFIRMED'
+                        ) ||
+                        payments.find(
+                          (pay) =>
+                            pay.studentId === reg.studentId &&
+                            pay.purpose === 'ADMISSION' &&
+                            pay.status === 'CONFIRMED'
+                        ) ||
+                        payments.find(
+                          (pay) => pay.studentId === reg.studentId && pay.status === 'CONFIRMED'
+                        )
+                      : undefined;
+
+                  const linkedStudent = students.find(
+                    (s) => s.id === reg.studentId || s.mobile === reg.mobile
+                  );
+
+                  const receiptForCard: PaymentRecord | null =
+                    reg.status === 'APPROVED'
+                      ? matchedReceipt
+                        ? {
+                            ...matchedReceipt,
+                            studentPhotoUrl:
+                              matchedReceipt.studentPhotoUrl ||
+                              linkedStudent?.photoUrl ||
+                              reg.photoUrl ||
+                              null,
+                            aadhaarNumber:
+                              matchedReceipt.aadhaarNumber ||
+                              linkedStudent?.aadhaarNumber ||
+                              reg.aadhaarNumber ||
+                              null,
+                            studentAddress:
+                              matchedReceipt.studentAddress ||
+                              linkedStudent?.address ||
+                              reg.address ||
+                              null,
+                            hasAadhaarKyc: true,
+                          }
+                        : {
+                            id: `REGPAY-${reg.id}`,
+                            receiptNo: `VDL-${reg.id.slice(-4)}`,
+                            registrationId: reg.id,
+                            studentId: reg.studentId,
+                            studentName: reg.fullName,
+                            fatherName: reg.fatherName,
+                            mobile: reg.mobile,
+                            shiftId: reg.shiftId,
+                            shiftName: reg.shiftName,
+                            seatNumber: reg.seatNumber,
+                            planDuration: reg.planDuration,
+                            amount: reg.feeAmount,
+                            method: reg.paymentMethod === 'UPI' ? 'UPI' : 'CASH',
+                            utr:
+                              reg.paymentMethod === 'UPI'
+                                ? reg.utr || 'QR-UPI-VERIFIED'
+                                : 'DESK-CASH-VERIFIED',
+                            screenshotUrl: reg.paymentScreenshotUrl || null,
+                            status: 'CONFIRMED',
+                            declineReason: null,
+                            purpose: 'ADMISSION',
+                            validFrom:
+                              linkedStudent?.membershipStartDate ||
+                              reg.reviewedAt ||
+                              reg.createdAt,
+                            validTo: linkedStudent?.membershipExpiryDate || null,
+                            createdAt: reg.reviewedAt || reg.createdAt,
+                            confirmedAt: reg.reviewedAt || reg.createdAt,
+                            studentPhotoUrl: linkedStudent?.photoUrl || reg.photoUrl || null,
+                            studentAddress: linkedStudent?.address || reg.address || null,
+                            hasAadhaarKyc: true,
+                            aadhaarNumber: linkedStudent?.aadhaarNumber || reg.aadhaarNumber || null,
+                          }
+                      : null;
+
+                  return (
                     <div
                       key={reg.id}
                       className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-4 shadow-xs"
@@ -943,10 +1301,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         <span
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
                             reg.status === 'PENDING'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
                               : reg.status === 'APPROVED'
-                              ? 'bg-[#EAF7EF] text-[#0B4F28]'
-                              : 'bg-red-50 text-red-700'
+                              ? 'bg-[#EAF7EF] text-[#0B4F28] dark:bg-emerald-950/70 dark:text-emerald-300'
+                              : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
                           }`}
                         >
                           {reg.status}
@@ -955,9 +1313,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
                       <div className="grid grid-cols-3 gap-2 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-[#DCE8DF] dark:border-slate-700 text-xs">
                         <div>
-                          <p className="text-slate-500">Requested Seat</p>
+                          <p className="text-slate-500">
+                            {reg.status === 'APPROVED' ? 'Allotted Seat' : 'Requested Seat'}
+                          </p>
                           <p className="font-mono-num font-extrabold text-[#0B4F28] dark:text-emerald-400 text-sm mt-0.5">
-                            #{String(reg.seatNumber).padStart(2, '0')} ({reg.gender === 'Male' ? 'Boys' : 'Girls'})
+                            {formatSeatCode(reg.seatNumber)} ({getSeatSectionLabel(reg.seatNumber)})
                           </p>
                         </div>
                         <div>
@@ -1097,29 +1457,49 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         </div>
                       </div>
 
-                      {reg.declineReason && (
-                        <p className="text-xs text-red-600 font-medium">
-                          Decline Reason: {reg.declineReason}
-                        </p>
+                      {reg.status === 'DECLINED' && (
+                        <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/70 text-xs text-red-700 dark:text-red-300 space-y-1">
+                          <p className="font-bold">
+                            Declined {reg.reviewedAt ? `on ${formatDisplayDate(reg.reviewedAt)}` : ''}
+                          </p>
+                          <p>
+                            Reason: {reg.declineReason || 'Verification declined by Admin.'}
+                          </p>
+                        </div>
+                      )}
+
+                      {reg.status === 'APPROVED' && (
+                        <div className="p-3 rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-[#BFE2CB] dark:border-emerald-900 text-xs text-[#0B4F28] dark:text-emerald-300 flex items-center justify-between gap-2">
+                          <span className="font-bold">
+                            Seat {formatSeatCode(reg.seatNumber)} Allotted · {reg.shiftName}
+                          </span>
+                          {reg.reviewedAt && (
+                            <span className="text-[11px] opacity-80 shrink-0">
+                              {formatDisplayDate(reg.reviewedAt)}
+                            </span>
+                          )}
+                        </div>
                       )}
 
                       {reg.status === 'PENDING' && (
                         <div className="grid grid-cols-2 gap-3 pt-1">
                           <button
                             type="button"
+                            disabled={processingRegId === reg.id}
                             onClick={() => void handleApproveRegistration(reg.id)}
-                            className="py-2.5 px-4 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            className="py-2.5 px-4 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
                             <CheckCircle2 className="w-4 h-4" />
-                            Approve & Allot Seat
+                            {processingRegId === reg.id ? 'Approving...' : 'Approve & Allot Seat'}
                           </button>
                           <button
                             type="button"
+                            disabled={processingRegId === reg.id}
                             onClick={() => {
-                              setDeclineModal({ type: 'REG', id: reg.id, name: reg.fullName });
+                              setDeclineModal({ id: reg.id, name: reg.fullName });
                               setDeclineReason('');
                             }}
-                            className="py-2.5 px-4 rounded-xl border border-red-200 dark:border-red-900 text-[#D92D20] hover:bg-red-50 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            className="py-2.5 px-4 rounded-xl border border-red-200 dark:border-red-900 text-[#D92D20] hover:bg-red-50 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
                             <XCircle className="w-4 h-4" />
                             Decline
@@ -1127,111 +1507,45 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         </div>
                       )}
 
-                      {reg.status === 'APPROVED' && (() => {
-                        const regReceipt = payments.find(
-                          (pay) => pay.studentId === reg.studentId && pay.status === 'CONFIRMED'
-                        );
-                        if (!regReceipt) return null;
-                        return (
+                      {reg.status === 'APPROVED' && receiptForCard && (
+                        <div className="grid grid-cols-2 gap-2.5 pt-1">
                           <button
                             type="button"
-                            onClick={() => setReceiptPayment(regReceipt)}
-                            className="w-full py-2.5 px-4 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            onClick={() => setReceiptPayment(receiptForCard)}
+                            className="py-2.5 px-3 rounded-xl border border-[#0B4F28] text-[#0B4F28] dark:border-emerald-500 dark:text-emerald-300 hover:bg-[#EAF7EF] dark:hover:bg-emerald-950/40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <Receipt className="w-4 h-4" />
-                            View Official Receipt ({regReceipt.receiptNo})
+                            View Receipt
                           </button>
-                        );
-                      })()}
+                          <button
+                            type="button"
+                            disabled={downloadingRegId === reg.id}
+                            onClick={async () => {
+                              setDownloadingRegId(reg.id);
+                              try {
+                                const ok = await downloadReceiptPng(
+                                  receiptForCard,
+                                  settings,
+                                  shifts,
+                                  reg.photoUrl
+                                );
+                                if (ok) {
+                                  showToast('ok', `Receipt ${receiptForCard.receiptNo} downloaded!`);
+                                }
+                              } finally {
+                                setDownloadingRegId(null);
+                              }
+                            }}
+                            className="py-2.5 px-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            <Download className="w-4 h-4" />
+                            {downloadingRegId === reg.id ? 'Preparing...' : 'Download Receipt'}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  ))}
-                </div>
-              )
-            ) : filteredUpiPayments.length === 0 ? (
-              <div className="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
-                <CheckCircle2 className="w-10 h-10 text-[#0B4F28] mx-auto mb-2" />
-                <p className="font-bold text-slate-900 dark:text-white">No UPI verification requests found</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {filteredUpiPayments.map((p) => (
-                  <div
-                    key={p.id}
-                    className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-mono-num text-2xl font-extrabold text-[#0B4F28] dark:text-emerald-400">
-                          ₹{p.amount}
-                        </p>
-                        <h4 className="font-bold text-base mt-0.5">{p.studentName}</h4>
-                        <p className="text-xs text-slate-500">
-                          +91 {p.mobile} · Seat #{String(p.seatNumber).padStart(2, '0')} · {p.shiftName} ({p.planDuration} Mo)
-                        </p>
-                        <p className="font-mono-num text-xs text-slate-700 dark:text-slate-300 mt-1">
-                          UTR: <strong>{p.utr || '—'}</strong>
-                        </p>
-                      </div>
-                      <span
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                          p.status === 'PENDING'
-                            ? 'bg-amber-50 text-amber-800'
-                            : p.status === 'CONFIRMED'
-                            ? 'bg-[#EAF7EF] text-[#0B4F28]'
-                            : 'bg-red-50 text-red-700'
-                        }`}
-                      >
-                        {p.status}
-                      </span>
-                    </div>
-
-                    {p.screenshotUrl && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setZoomImage({ url: p.screenshotUrl!, title: `UPI Proof · ${p.studentName}` })
-                        }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        View Payment Screenshot
-                      </button>
-                    )}
-
-                    {p.status === 'PENDING' && (
-                      <div className="grid grid-cols-2 gap-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={() => void handleConfirmUpi(p.id)}
-                          className="py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer"
-                        >
-                          Confirm & Activate
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeclineModal({ type: 'UPI', id: p.id, name: p.studentName });
-                            setDeclineReason('');
-                          }}
-                          className="py-2.5 rounded-xl border border-red-200 text-[#D92D20] text-xs font-bold cursor-pointer"
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    )}
-
-                    {p.status === 'CONFIRMED' && (
-                      <button
-                        type="button"
-                        onClick={() => setReceiptPayment(p)}
-                        className="w-full py-2.5 px-4 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Receipt className="w-4 h-4" />
-                        View Official Receipt ({p.receiptNo})
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1464,14 +1778,24 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   {students.length} total students · {students.filter((s) => s.seatNumber != null).length} with allotted seats
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAddStudentOpen(true)}
-                className="self-start sm:self-auto px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Add Student
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAllotOfflineModal()}
+                  className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Armchair className="w-4 h-4" />
+                  Offline Seat Allotment{unseatedStudents.length > 0 ? ` (${unseatedStudents.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAddStudentOpen(true)}
+                  className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Student
+                </button>
+              </div>
             </div>
 
             <div className="relative">
@@ -1498,6 +1822,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               >
                 All Shifts ({students.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setStudentShiftFilter('DUE_SOON')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentShiftFilter === 'DUE_SOON'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                Due / Expiring Soon ({dueStudentsCount})
+              </button>
               {shifts.map((sh) => (
                 <button
                   key={sh.id}
@@ -1519,10 +1854,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 const stShift = shifts.find((s) => s.id === st.shiftId);
                 const dLeft = getDaysRemaining(st.membershipExpiryDate);
                 const overdue = dLeft != null && dLeft < 0;
+                const expiringSoon = dLeft != null && dLeft >= 0 && dLeft <= 5;
+                const reminderUrl = buildSeatExpiryReminderUrl({
+                  name: st.fullName,
+                  mobile: st.mobile,
+                  seatNumber: st.seatNumber,
+                  shiftName: stShift?.name,
+                  expiryDate: st.membershipExpiryDate,
+                  daysLeft: dLeft,
+                });
                 return (
                   <div
                     key={st.id}
-                    className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3.5 shadow-xs"
+                    className={`rounded-3xl bg-white dark:bg-slate-900 border p-5 space-y-3.5 shadow-xs ${
+                      overdue
+                        ? 'border-red-200 dark:border-red-900/70'
+                        : expiringSoon
+                        ? 'border-amber-200 dark:border-amber-900/70'
+                        : 'border-[#DCE8DF] dark:border-slate-800'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -1545,11 +1895,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <a
-                          href={buildWhatsAppUrl(st.mobile, `Hello ${st.fullName}, message from ${settings.libraryName}.`)}
+                          href={reminderUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-[#16A34A]"
-                          title="WhatsApp"
+                          title="Send Seat Reminder on WhatsApp"
                         >
                           <MessageCircle className="w-4 h-4" />
                         </a>
@@ -1573,13 +1923,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="px-3 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/50 text-[#0B4F28] dark:text-emerald-300 font-bold">
-                        {st.seatNumber ? `Seat #${String(st.seatNumber).padStart(2, '0')}` : 'No Seat'} ·{' '}
+                        {st.seatNumber ? `Seat ${formatSeatCode(st.seatNumber)}` : 'No Seat'} ·{' '}
                         {stShift?.name || 'No Shift'}
                       </span>
                       <div className="text-right">
                         <span
                           className={`px-2.5 py-1 rounded-lg font-bold ${
                             overdue
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : expiringSoon
                               ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : st.membershipStatus === 'ACTIVE'
                               ? 'bg-[#EAF7EF] text-[#0B4F28]'
@@ -1588,6 +1940,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         >
                           {overdue
                             ? `OVERDUE · ${Math.abs(dLeft!)}d`
+                            : dLeft === 0
+                            ? 'EXPIRES TODAY'
                             : dLeft != null
                             ? `${dLeft} Days Left`
                             : st.membershipStatus}
@@ -1598,19 +1952,30 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </div>
                     </div>
 
-                    {overdue && (
-                      <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 flex items-center justify-between gap-3">
-                        <span className="text-xs font-bold text-amber-900 dark:text-amber-300">
-                          Overdue ({Math.abs(dLeft!)}d) · Seat allotted
+                    {(overdue || expiringSoon) && (
+                      <div
+                        className={`p-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                          overdue
+                            ? 'bg-red-50/80 dark:bg-red-950/30 border-red-200 dark:border-red-900'
+                            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900'
+                        }`}
+                      >
+                        <span
+                          className={`text-xs font-bold ${
+                            overdue ? 'text-red-800 dark:text-red-300' : 'text-amber-900 dark:text-amber-300'
+                          }`}
+                        >
+                          {overdue
+                            ? `Seat Due (${Math.abs(dLeft!)}d overdue)`
+                            : dLeft === 0
+                            ? `Seat expires today (${formatDisplayDate(st.membershipExpiryDate)})`
+                            : `Expiring in ${dLeft} day${dLeft === 1 ? '' : 's'} (${formatDisplayDate(st.membershipExpiryDate)})`}
                         </span>
                         <a
-                          href={buildWhatsAppUrl(
-                            st.mobile,
-                            `Namaste ${st.fullName}, your seat (#${String(st.seatNumber || 0).padStart(2, '0')}) fee at ${settings.libraryName} is overdue by ${Math.abs(dLeft!)} day(s). Please renew to continue uninterrupted access.`
-                          )}
+                          href={reminderUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#15803D] hover:underline whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold whitespace-nowrap shadow-xs"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           WhatsApp Reminder
@@ -1620,7 +1985,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="text-slate-500 truncate">{st.email || 'Registered Student'}</span>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                        <a
+                          href={reminderUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Seat Reminder
+                        </a>
+                        {(st.seatNumber == null || st.membershipStatus !== 'ACTIVE') && (
+                          <button
+                            type="button"
+                            onClick={() => openAllotOfflineModal({ student: st })}
+                            className="px-3 py-1.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Armchair className="w-3.5 h-3.5" />
+                            Allot Seat
+                          </button>
+                        )}
                         {(() => {
                           const latestPay = payments.find(
                             (pay) => pay.studentId === st.id && pay.status === 'CONFIRMED'
@@ -1666,7 +2050,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 Seat Management & Shifts (80 Seats / Shift)
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                Boys Section (01–40) & Girls Section (41–80). Tap any seat to view occupant details, vacate, or lock/unlock for maintenance.
+                Girls: S1–S12, S23–S36 · Admin Reserved: S13–S22, S37–S40 · Boys: S41–S80. Tap any seat to inspect, allot offline, vacate, or lock.
               </p>
             </div>
 
@@ -1773,10 +2157,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
-                  Official Library QR Codes
+                  Official Library Admission QR Code
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Download &amp; print these official QR codes for the Reception Desk and Entrance Gate. Students scan the Admission QR to unlock the KYC registration form, and submissions arrive directly in the{' '}
+                  Download &amp; print this official QR code for the Reception Desk. Students scan the Admission QR to unlock the KYC registration form, and submissions arrive directly in the{' '}
                   <button
                     type="button"
                     onClick={() => setTab('verifications')}
@@ -1796,7 +2180,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="max-w-md mx-auto">
               <QrCodeDisplay
                 value={settings.registrationQrPayload}
                 sublabel="STUDENT ADMISSION QR CODE"
@@ -1805,188 +2189,6 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 size={240}
                 variant="forest"
               />
-              <QrCodeDisplay
-                value={settings.entranceQrPayload}
-                sublabel="ENTRANCE GATE QR CODE"
-                label="Library Entrance Gate Attendance QR"
-                fileName="vision-library-entrance-qr.png"
-                size={240}
-                variant="forest"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* 8. ATTENDANCE */}
-        {tab === 'attendance' && (
-          <div className="space-y-6 animate-view-enter">
-            {/* 3 KPIs */}
-            <div className="grid grid-cols-3 gap-4">
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 text-center">
-                <p className="font-mono-num text-2xl font-extrabold text-slate-900 dark:text-white">
-                  {stats?.presentToday || 0}
-                </p>
-                <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mt-1">Present Today</p>
-              </div>
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 text-center">
-                <p className="font-mono-num text-2xl font-extrabold text-[#0B4F28] dark:text-emerald-400">
-                  {stats?.insideNow || 0}
-                </p>
-                <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mt-1">Inside Now</p>
-              </div>
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 text-center">
-                <p className="font-mono-num text-2xl font-extrabold text-amber-600">
-                  {stats?.checkedOutToday || 0}
-                </p>
-                <p className="text-xs font-bold text-slate-600 dark:text-slate-300 mt-1">Checked Out</p>
-              </div>
-            </div>
-
-            {/* Daily Attendance Records */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-lg font-extrabold">Daily Attendance Records</h3>
-                  <p className="text-xs text-slate-500">
-                    Entry & exit logs of students with accurate duration (Xh Ym)
-                  </p>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold">
-                  {stats?.insideNow || 0} Inside
-                </span>
-              </div>
-
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={attSearch}
-                  onChange={(e) => setAttSearch(e.target.value)}
-                  placeholder="Search student name, seat number, or mobile..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm"
-                />
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {(['ALL', 'INSIDE', 'COMPLETED'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setAttStatusFilter(st)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
-                      attStatusFilter === st
-                        ? 'bg-[#0B4F28] text-white'
-                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600'
-                    }`}
-                  >
-                    {st === 'ALL' ? 'All Status' : st === 'INSIDE' ? 'Inside Now' : 'Checked Out'}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => setAttDateFilter('ALL')}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer ${
-                    attDateFilter === 'ALL'
-                      ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600'
-                  }`}
-                >
-                  All Dates
-                </button>
-                {uniqueAttDates.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => setAttDateFilter(d)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                      attDateFilter === d
-                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
-                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600'
-                    }`}
-                  >
-                    {d === today ? `Today (${formatDisplayDate(d)})` : formatDisplayDate(d)}
-                  </button>
-                ))}
-              </div>
-
-              <div className="space-y-3">
-                {filteredAttendance.length === 0 ? (
-                  <div className="p-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-500">
-                    No attendance logs match the selected filters.
-                  </div>
-                ) : (
-                  filteredAttendance.map((rec) => (
-                    <div
-                      key={rec.id}
-                      className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center shrink-0">
-                          {rec.studentName.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div>
-                          <p className="font-bold text-sm">
-                            {rec.studentName}{' '}
-                            {rec.seatNumber ? `(Seat ${String(rec.seatNumber).padStart(2, '0')})` : ''}
-                          </p>
-                          <p className="text-xs text-slate-500">
-                            {rec.shiftName || 'Study Session'} · {rec.mobile}
-                          </p>
-                          <p className="font-mono-num text-xs text-slate-700 dark:text-slate-300 mt-1">
-                            {formatDisplayDate(rec.date)} | In: {formatIstTime(rec.checkInTime)} · Out:{' '}
-                            {rec.status === 'INSIDE' ? 'Active' : formatIstTime(rec.checkOutTime)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 self-end sm:self-center">
-                        <span
-                          className={`px-3 py-1 rounded-lg text-xs font-bold ${
-                            rec.status === 'COMPLETED'
-                              ? 'bg-[#EAF7EF] text-[#0B4F28]'
-                              : 'bg-amber-50 text-amber-800'
-                          }`}
-                        >
-                          {rec.status === 'COMPLETED'
-                            ? `Completed · ${formatDuration(rec.durationMinutes)}`
-                            : 'Inside Now'}
-                        </span>
-                        {rec.status === 'INSIDE' && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await apiRequest(`/api/admin/attendance/${rec.id}/checkout`, { method: 'POST' });
-                              showToast('ok', `Checked out ${rec.studentName}`);
-                              await loadOverview();
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
-                          >
-                            Check Out
-                          </button>
-                        )}
-                        <a
-                          href={`tel:+91${rec.mobile}`}
-                          className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-[#0B4F28]"
-                          title="Call"
-                        >
-                          <Phone className="w-4 h-4" />
-                        </a>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await apiRequest(`/api/admin/attendance/${rec.id}`, { method: 'DELETE' });
-                            await loadOverview();
-                          }}
-                          className="p-2 rounded-xl bg-red-50 text-[#D92D20] cursor-pointer"
-                          title="Delete record"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
             </div>
           </div>
         )}
@@ -2010,7 +2212,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     studentId: firstSt?.id || '',
                     shiftId: sh?.id || 'shift_1',
                     planDuration: 1,
-                    seatNumber: firstSt?.seatNumber || 1,
+                    seatNumber: firstSt?.seatNumber || (firstSt?.gender === 'Female' ? 1 : 41),
                     amount: sh?.fee1Month || 500,
                     method: 'CASH',
                   });
@@ -2168,7 +2370,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             {p.receiptNo} · Mob: {p.mobile} · {formatDisplayDate(p.createdAt)}
                           </p>
                           <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                            Seat #{String(p.seatNumber).padStart(2, '0')} · {p.shiftName} ({p.planDuration} Month)
+                            Seat {formatSeatCode(p.seatNumber)} · {p.shiftName} ({p.planDuration} Month)
                           </p>
                         </div>
                         <div className="text-right">
@@ -2191,7 +2393,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         <a
                           href={buildWhatsAppUrl(
                             p.mobile,
-                            `Receipt ${p.receiptNo} (${settings.libraryName}): Received ₹${p.amount} via ${p.method} for Seat #${String(p.seatNumber).padStart(2, '0')} (${p.shiftName}).`
+                            `Receipt ${p.receiptNo} (${settings.libraryName}): Received ₹${p.amount} via ${p.method} for Seat ${formatSeatCode(p.seatNumber)} (${p.shiftName}).`
                           )}
                           target="_blank"
                           rel="noreferrer"
@@ -2376,7 +2578,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-extrabold">
-                Seat #{String(inspectSeat.seatNumber).padStart(2, '0')} ({inspectSeat.section} Section)
+                Seat {formatSeatCode(inspectSeat.seatNumber)} ({getSeatSectionLabel(inspectSeat.seatNumber)})
               </h3>
               <button
                 type="button"
@@ -2401,16 +2603,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <a
-                    href={buildWhatsAppUrl(
-                      inspectSeat.occupantMobile || '',
-                      `Hello ${inspectSeat.occupantName}, message from ${settings.libraryName}.`
-                    )}
+                    href={buildSeatExpiryReminderUrl({
+                      name: inspectSeat.occupantName || 'Student',
+                      mobile: inspectSeat.occupantMobile || '',
+                      seatNumber: inspectSeat.seatNumber,
+                      shiftName: inspectSeat.occupantShiftName,
+                      expiryDate: inspectSeat.occupantExpiry,
+                      daysLeft: getDaysRemaining(inspectSeat.occupantExpiry ?? null),
+                    })}
                     target="_blank"
                     rel="noreferrer"
-                    className="py-2.5 rounded-xl bg-[#16A34A] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                    className="py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center justify-center gap-1.5"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
-                    WhatsApp
+                    Seat Reminder
                   </a>
                   <button
                     type="button"
@@ -2421,7 +2627,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         body: JSON.stringify({ studentId: inspectSeat.occupantId }),
                       });
                       setInspectSeat(null);
-                      showToast('ok', `Seat #${String(inspectSeat.seatNumber).padStart(2, '0')} vacated.`);
+                      showToast('ok', `Seat ${formatSeatCode(inspectSeat.seatNumber)} vacated.`);
                       await loadOverview();
                       await loadSeatMap(seatShiftId);
                     }}
@@ -2436,6 +2642,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   Current status: <strong>{inspectSeat.status}</strong>
                 </p>
+                {inspectSeat.status === 'OPEN' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetSeatNum = inspectSeat.seatNumber;
+                      setInspectSeat(null);
+                      openAllotOfflineModal({ seatNumber: targetSeatNum, shiftId: seatShiftId });
+                    }}
+                    className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Armchair className="w-4 h-4" />
+                    Allot {formatSeatCode(inspectSeat.seatNumber)} to Registered User
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {
@@ -2455,7 +2675,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     );
                     await loadSeatMap(seatShiftId);
                   }}
-                  className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {inspectSeat.status === 'LOCKED' ? (
                     <>
@@ -2618,7 +2838,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   key={g}
                   type="button"
                   onClick={() =>
-                    setNewSt({ ...newSt, gender: g, seatNumber: g === 'Male' ? 1 : 41 })
+                    setNewSt({ ...newSt, gender: g, seatNumber: g === 'Male' ? 41 : 1 })
                   }
                   className={`py-2 rounded-xl text-xs font-bold border ${
                     newSt.gender === g
@@ -2626,7 +2846,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       : 'bg-[#F7FAF8] dark:bg-slate-800 border-slate-200'
                   }`}
                 >
-                  {g} ({g === 'Male' ? '01–40' : '41–80'})
+                  {g} ({g === 'Male' ? 'Boys S41–S80' : 'Girls S1–S12, S23–S36'})
                 </button>
               ))}
             </div>
@@ -2672,15 +2892,23 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
-                min={newSt.gender === 'Male' ? 1 : 41}
-                max={newSt.gender === 'Male' ? 40 : 80}
+              <select
                 value={newSt.seatNumber}
                 onChange={(e) => setNewSt({ ...newSt, seatNumber: Number(e.target.value) })}
-                placeholder="Seat #"
                 className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs font-mono-num"
-              />
+              >
+                {Array.from({ length: 80 }, (_, idx) => idx + 1)
+                  .filter(
+                    (n) =>
+                      isAdminReservedSeat(n) ||
+                      (newSt.gender === 'Female' ? isGirlsPublicSeat(n) : isBoysPublicSeat(n))
+                  )
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {formatSeatCode(n)} ({getSeatSectionLabel(n)})
+                    </option>
+                  ))}
+              </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <select
@@ -2767,15 +2995,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
+              <select
                 value={editStudent.seatNumber ?? ''}
                 onChange={(e) =>
                   setEditStudent({ ...editStudent, seatNumber: Number(e.target.value) || null })
                 }
-                placeholder="Seat #"
                 className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs font-mono-num"
-              />
+              >
+                <option value="">No Seat</option>
+                {Array.from({ length: 80 }, (_, idx) => idx + 1)
+                  .filter(
+                    (n) =>
+                      isAdminReservedSeat(n) ||
+                      (editStudent.gender === 'Female' ? isGirlsPublicSeat(n) : isBoysPublicSeat(n))
+                  )
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {formatSeatCode(n)} ({getSeatSectionLabel(n)})
+                    </option>
+                  ))}
+              </select>
             </div>
             <input
               type="date"
@@ -2791,6 +3030,610 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             >
               Save Changes
             </button>
+          </form>
+        </div>
+      )}
+
+      {/* Offline Seat Allotment & Direct Admission Form Modal (No QR Needed · Optional Fields) */}
+      {allotModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-backdrop-fade">
+          <form
+            onSubmit={handleAllotOfflineSubmit}
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 my-4 max-h-[92vh] overflow-y-auto animate-modal-pop"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                    Admin Direct Admission &amp; Seat Allotment
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
+                    No QR Needed · Optional Fields
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Select a registered app user &amp; allot Admin seats (S13–S22, S37–S40) or gender seats. Unfilled optional fields will not be printed on the receipt.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAllotModalOpen(false)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const candidateUsers = allotShowAllStudents ? students : unseatedStudents;
+              const selectedUser = students.find((u) => u.id === allotForm.studentId) || null;
+              const activeGender = allotForm.gender;
+              const openAdminSeats = allotShiftSeats.filter(
+                (s) => isAdminReservedSeat(s.seatNumber) && s.status === 'OPEN'
+              );
+              const openGenderSeats = allotShiftSeats.filter(
+                (s) =>
+                  s.status === 'OPEN' &&
+                  (activeGender === 'Female'
+                    ? isGirlsPublicSeat(s.seatNumber)
+                    : isBoysPublicSeat(s.seatNumber))
+              );
+              const selectedSeatObj = allotShiftSeats.find(
+                (s) => s.seatNumber === allotForm.seatNumber
+              );
+
+              return (
+                <>
+                  {/* Select Registered Student Account */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Select Registered Student ({candidateUsers.length}) *
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextShowAll = !allotShowAllStudents;
+                          setAllotShowAllStudents(nextShowAll);
+                          const nextList = nextShowAll ? students : unseatedStudents;
+                          if (nextList.length > 0 && !nextList.some((u) => u.id === allotForm.studentId)) {
+                            setAllotForm(
+                              buildAllotDraftFromStudent(nextList[0], {
+                                seatNumber: allotForm.seatNumber,
+                                shiftId: allotForm.shiftId,
+                              })
+                            );
+                          }
+                        }}
+                        className="text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        {allotShowAllStudents
+                          ? `Show Only Unseated (${unseatedStudents.length})`
+                          : `Show All Students (${students.length})`}
+                      </button>
+                    </div>
+
+                    <select
+                      required
+                      value={allotForm.studentId}
+                      onChange={(e) => {
+                        const st = students.find((u) => u.id === e.target.value) || null;
+                        const nextGender = st?.gender === 'Female' ? 'Female' : 'Male';
+                        const validCurrentSeat =
+                          isAdminReservedSeat(allotForm.seatNumber) ||
+                          (nextGender === 'Female'
+                            ? isGirlsPublicSeat(allotForm.seatNumber)
+                            : isBoysPublicSeat(allotForm.seatNumber));
+                        setAllotForm(
+                          buildAllotDraftFromStudent(st, {
+                            seatNumber: validCurrentSeat ? allotForm.seatNumber : 13,
+                            shiftId: allotForm.shiftId,
+                          })
+                        );
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
+                    >
+                      {candidateUsers.length === 0 ? (
+                        <option value="">No unseated registered users waiting</option>
+                      ) : (
+                        candidateUsers.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.fullName} · {st.id} · +91 {st.mobile} ({st.gender})
+                            {st.seatNumber ? ` [Seat ${formatSeatCode(st.seatNumber)}]` : ' [No Seat]'}
+                          </option>
+                        ))
+                      )}
+                    </select>
+
+                    {selectedUser && (
+                      <div className="p-3 rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-[#C7E4D1] dark:border-emerald-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900 dark:text-white">
+                            {selectedUser.fullName}{' '}
+                            <span className="font-mono-num text-[#0B4F28] dark:text-emerald-400">
+                              ({selectedUser.id})
+                            </span>
+                          </p>
+                          <p className="text-slate-600 dark:text-slate-300 font-mono-num">
+                            +91 {selectedUser.mobile} · {selectedUser.gender}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 text-[#0B4F28] dark:text-emerald-300 font-bold">
+                          {selectedUser.seatNumber
+                            ? `Current: ${formatSeatCode(selectedUser.seatNumber)}`
+                            : 'App Login · No Seat'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 1. Admission Form Fields (All Optional for Admin) */}
+                  <div className="space-y-3 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/50 border border-[#DCE8DF] dark:border-slate-700">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        1. Admission &amp; KYC Details (Optional for Admin)
+                      </p>
+                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        Leave blank to skip on receipt
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Student Full Name
+                        </label>
+                        <input
+                          type="text"
+                          value={allotForm.fullName}
+                          onChange={(e) => setAllotForm({ ...allotForm, fullName: e.target.value })}
+                          placeholder="Student full name"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Father&apos;s / Guardian Name (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={allotForm.fatherName}
+                          onChange={(e) => setAllotForm({ ...allotForm, fatherName: e.target.value })}
+                          placeholder="Optional — omitted if blank"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Gender
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(['Male', 'Female'] as const).map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => {
+                                const validSeat =
+                                  isAdminReservedSeat(allotForm.seatNumber) ||
+                                  (g === 'Female'
+                                    ? isGirlsPublicSeat(allotForm.seatNumber)
+                                    : isBoysPublicSeat(allotForm.seatNumber));
+                                setAllotForm({
+                                  ...allotForm,
+                                  gender: g,
+                                  seatNumber: validSeat ? allotForm.seatNumber : 13,
+                                });
+                              }}
+                              className={`py-2 px-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                                allotForm.gender === g
+                                  ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
+                                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {g}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Email / Gmail (Optional)
+                        </label>
+                        <input
+                          type="email"
+                          value={allotForm.email}
+                          onChange={(e) => setAllotForm({ ...allotForm, email: e.target.value })}
+                          placeholder="Optional email"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Aadhaar Number (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={19}
+                          value={allotForm.aadhaarNumber}
+                          onChange={(e) =>
+                            setAllotForm({
+                              ...allotForm,
+                              aadhaarNumber: formatAadhaarNumberInput(e.target.value),
+                            })
+                          }
+                          placeholder="Optional 12-digit Aadhaar"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono-num font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Residential Address (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={allotForm.address}
+                          onChange={(e) => setAllotForm({ ...allotForm, address: e.target.value })}
+                          placeholder="Optional — omitted if blank"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Optional KYC & Student Photo Uploads */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                      {/* Aadhaar Front */}
+                      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            Aadhaar Front
+                          </span>
+                          {allotForm.aadhaarFrontUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setAllotForm({ ...allotForm, aadhaarFrontUrl: '' })}
+                              className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        {allotForm.aadhaarFrontUrl && (
+                          <img
+                            src={allotForm.aadhaarFrontUrl}
+                            alt="Aadhaar Front"
+                            className="w-full h-16 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="py-1.5 px-2 rounded-lg bg-[#0B4F28] text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Camera className="w-3 h-3" />
+                            {allotUploading === 'aadhaarFront' ? '...' : 'Cam'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => void handleAllotFileUpload(e, 'aadhaarFront')}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Upload className="w-3 h-3" />
+                            File
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleAllotFileUpload(e, 'aadhaarFront')}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Aadhaar Back */}
+                      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            Aadhaar Back
+                          </span>
+                          {allotForm.aadhaarBackUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setAllotForm({ ...allotForm, aadhaarBackUrl: '' })}
+                              className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        {allotForm.aadhaarBackUrl && (
+                          <img
+                            src={allotForm.aadhaarBackUrl}
+                            alt="Aadhaar Back"
+                            className="w-full h-16 object-cover rounded-lg border border-slate-200"
+                          />
+                        )}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="py-1.5 px-2 rounded-lg bg-[#0B4F28] text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Camera className="w-3 h-3" />
+                            {allotUploading === 'aadhaarBack' ? '...' : 'Cam'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              onChange={(e) => void handleAllotFileUpload(e, 'aadhaarBack')}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Upload className="w-3 h-3" />
+                            File
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleAllotFileUpload(e, 'aadhaarBack')}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Student Photo */}
+                      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            Student Photo
+                          </span>
+                          {allotForm.photoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setAllotForm({ ...allotForm, photoUrl: '' })}
+                              className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        {allotForm.photoUrl && (
+                          <img
+                            src={allotForm.photoUrl}
+                            alt="Student Photo"
+                            className="w-16 h-16 mx-auto object-cover rounded-lg border border-[#0B4F28]"
+                          />
+                        )}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="py-1.5 px-2 rounded-lg bg-[#0B4F28] text-white text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Camera className="w-3 h-3" />
+                            {allotUploading === 'photo' ? '...' : 'Cam'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="user"
+                              onChange={(e) => void handleAllotFileUpload(e, 'photo')}
+                              className="hidden"
+                            />
+                          </label>
+                          <label className="py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer">
+                            <Upload className="w-3 h-3" />
+                            File
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => void handleAllotFileUpload(e, 'photo')}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Shift & Months */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">2. Shift *</label>
+                      <select
+                        value={allotForm.shiftId}
+                        onChange={(e) => {
+                          const shId = e.target.value as ShiftId;
+                          const sh = shifts.find((s) => s.id === shId);
+                          setAllotForm({
+                            ...allotForm,
+                            shiftId: shId,
+                            amount: calculateShiftFee(sh, allotForm.planDuration),
+                          });
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        {shifts.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.startTime}–{s.endTime})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Months *</label>
+                      <select
+                        value={allotForm.planDuration}
+                        onChange={(e) => {
+                          const dur = Number(e.target.value) as 1 | 2 | 3;
+                          const sh = shifts.find((s) => s.id === allotForm.shiftId);
+                          setAllotForm({
+                            ...allotForm,
+                            planDuration: dur,
+                            amount: calculateShiftFee(sh, dur),
+                          });
+                        }}
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        <option value={1}>1 Month</option>
+                        <option value={2}>2 Months</option>
+                        <option value={3}>3 Months</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* 3. Payment Mode & Amount */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Payment Mode *</label>
+                      <select
+                        value={allotForm.method}
+                        onChange={(e) =>
+                          setAllotForm({
+                            ...allotForm,
+                            method: e.target.value as 'CASH' | 'UPI',
+                          })
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                      >
+                        <option value="CASH">Cash Paid</option>
+                        <option value="UPI">Online / UPI Paid</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Fee Received (₹) *</label>
+                      <input
+                        type="number"
+                        required
+                        min={0}
+                        value={allotForm.amount}
+                        onChange={(e) =>
+                          setAllotForm({ ...allotForm, amount: Number(e.target.value) })
+                        }
+                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  {allotForm.method === 'UPI' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        placeholder="UPI UTR / Ref No (Optional)"
+                        value={allotForm.utr}
+                        onChange={(e) => setAllotForm({ ...allotForm, utr: e.target.value })}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                      />
+                      <label className="px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        {allotUploading === 'upi'
+                          ? 'Uploading...'
+                          : allotForm.paymentScreenshotUrl
+                          ? 'Payment Screenshot ✓'
+                          : 'UPI Screenshot (Optional)'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => void handleAllotFileUpload(e, 'upi')}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {/* 4. Quick Tap Available Seat Picker */}
+                  <div className="space-y-2.5 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-[#DCE8DF] dark:border-slate-700">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        3. Select Available Seat
+                      </span>
+                      <span className="font-mono-num text-xs font-extrabold text-[#0B4F28] dark:text-emerald-400">
+                        Selected: {formatSeatCode(allotForm.seatNumber)} (
+                        {getSeatSectionLabel(allotForm.seatNumber)})
+                      </span>
+                    </div>
+
+                    {selectedSeatObj && selectedSeatObj.status !== 'OPEN' && (
+                      <p className="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                        {formatSeatCode(allotForm.seatNumber)} is currently {selectedSeatObj.status.toLowerCase()} in this shift — tap an open seat below.
+                      </p>
+                    )}
+
+                    <div>
+                      <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 mb-1.5">
+                        Admin Reserved Seats (S13–S22 &amp; S37–S40) · {openAdminSeats.length} open
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {allotShiftSeats
+                          .filter((s) => isAdminReservedSeat(s.seatNumber))
+                          .map((s) => {
+                            const selected = allotForm.seatNumber === s.seatNumber;
+                            const isOpen = s.status === 'OPEN';
+                            return (
+                              <button
+                                key={s.seatNumber}
+                                type="button"
+                                disabled={!isOpen}
+                                onClick={() =>
+                                  setAllotForm({ ...allotForm, seatNumber: s.seatNumber })
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border transition-colors ${
+                                  selected
+                                    ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
+                                    : isOpen
+                                    ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer'
+                                    : 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400 cursor-not-allowed line-through'
+                                }`}
+                              >
+                                {formatSeatCode(s.seatNumber)}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+
+                    {openGenderSeats.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 mb-1.5">
+                          {activeGender === 'Female'
+                            ? 'Open Girls Section Seats (S1–S12, S23–S36)'
+                            : 'Open Boys Section Seats (S41–S80)'}{' '}
+                          · {openGenderSeats.length} open
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                          {openGenderSeats.map((s) => {
+                            const selected = allotForm.seatNumber === s.seatNumber;
+                            return (
+                              <button
+                                key={s.seatNumber}
+                                type="button"
+                                onClick={() =>
+                                  setAllotForm({ ...allotForm, seatNumber: s.seatNumber })
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border transition-colors cursor-pointer ${
+                                  selected
+                                    ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
+                                    : 'bg-[#F1FBF4] dark:bg-emerald-950/30 border-[#86EFAC] dark:border-emerald-800 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#DCFCE7]'
+                                }`}
+                              >
+                                {formatSeatCode(s.seatNumber)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={
+                      allottingSeat ||
+                      allotUploading !== null ||
+                      !allotForm.studentId ||
+                      (selectedSeatObj != null && selectedSeatObj.status !== 'OPEN')
+                    }
+                    className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {allottingSeat
+                      ? 'Allotting Seat...'
+                      : `Allot Seat ${formatSeatCode(allotForm.seatNumber)} & Issue Receipt`}
+                  </button>
+                </>
+              );
+            })()}
           </form>
         </div>
       )}
@@ -2820,7 +3663,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 setCashForm({
                   ...cashForm,
                   studentId: e.target.value,
-                  seatNumber: st?.seatNumber || (st?.gender === 'Female' ? 41 : 1),
+                  seatNumber: st?.seatNumber || (st?.gender === 'Female' ? 1 : 41),
                   shiftId: st?.shiftId || cashForm.shiftId,
                 });
               }}
@@ -2871,16 +3714,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </select>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                type="number"
-                required
-                min={1}
-                max={80}
+              <select
                 value={cashForm.seatNumber}
                 onChange={(e) => setCashForm({ ...cashForm, seatNumber: Number(e.target.value) })}
-                placeholder="Seat #"
                 className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm font-mono-num"
-              />
+              >
+                {Array.from({ length: 80 }, (_, idx) => idx + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {formatSeatCode(n)} ({getSeatSectionLabel(n)})
+                  </option>
+                ))}
+              </select>
               <input
                 type="number"
                 required
@@ -3191,7 +4035,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <h3 className="font-display text-lg font-extrabold">Reset Database to Fresh Slate?</h3>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              This will clear all students, seat allotments, payments, attendance logs, complaints, and announcements, leaving 0 students and 80 open green seats across all 5 shifts.
+              This will clear all students, seat allotments, payments, complaints, and announcements, leaving 0 students and 80 open green seats across all 5 shifts.
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -3289,9 +4133,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   receiptPayment.hasAadhaarKyc ??
                   Boolean(
                     students.find((s) => s.id === receiptPayment.studentId)?.aadhaarFrontUrl ||
+                      students.find((s) => s.id === receiptPayment.studentId)?.aadhaarBackUrl ||
                       students.find((s) => s.id === receiptPayment.studentId)?.aadhaarUrl ||
                       students.find((s) => s.id === receiptPayment.studentId)?.aadhaarNumber ||
-                      registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.aadhaarUrl
+                      registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.aadhaarFrontUrl ||
+                      registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.aadhaarUrl ||
+                      registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.aadhaarNumber
                   ),
                 aadhaarNumber:
                   receiptPayment.aadhaarNumber ||
@@ -3299,9 +4146,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.aadhaarNumber ||
                   null,
                 studentAddress:
-                  receiptPayment.studentAddress ||
-                  students.find((s) => s.id === receiptPayment.studentId)?.address ||
-                  registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.address ||
+                  (receiptPayment.studentAddress || '').trim() ||
+                  (students.find((s) => s.id === receiptPayment.studentId)?.address || '').trim() ||
+                  (registrationRequests.find((r) => r.studentId === receiptPayment.studentId)?.address || '').trim() ||
                   null,
               }
             : null

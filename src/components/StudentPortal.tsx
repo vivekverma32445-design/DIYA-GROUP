@@ -1,15 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   Armchair,
   ArrowLeft,
   Bell,
-  CalendarCheck,
   Camera,
   Check,
   CheckCircle2,
-  ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
@@ -17,12 +15,12 @@ import {
   Download,
   Eye,
   EyeOff,
-  Flame,
   Headphones,
   Home,
   IdCard,
   ImagePlus,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   Megaphone,
@@ -41,18 +39,24 @@ import {
 import {
   apiRequest,
   compressAndUploadImage,
-  formatDateWithWeekday,
   formatDisplayDate,
-  formatDuration,
   formatIstTime,
   formatMaskedAadhaar,
-  getCurrentAttendanceCycle,
+  formatSeatCode,
   getDaysRemaining,
-  getIstToday,
+  getSeatSectionLabel,
+  subscribeLiveSync,
 } from '../lib/api';
+import {
+  clearRegFormDraft,
+  getSavedActiveRegQr,
+  getSavedStudentNav,
+  saveActiveRegQr,
+  saveStudentNav,
+} from '../lib/appState';
+import { useBackStep } from '../lib/backNavigation';
 import type {
   Announcement,
-  AttendanceRecord,
   Complaint,
   ComplaintCategory,
   LibrarySettings,
@@ -73,7 +77,7 @@ import { ReceiptModal } from './ReceiptModal';
 import { SeatGrid } from './SeatGrid';
 import { ZoomableImageModal } from './ZoomableImageModal';
 
-type StudentTab = 'home' | 'seats' | 'attendance' | 'payments' | 'profile';
+type StudentTab = 'home' | 'seats' | 'payments' | 'profile';
 type ProfileSubView =
   | null
   | 'personal'
@@ -97,9 +101,6 @@ interface DashboardPayload {
   user: PublicUser;
   settings: LibrarySettings;
   shifts: Shift[];
-  today: string;
-  streak: number;
-  attendance: AttendanceRecord[];
   payments: PaymentRecord[];
   complaints: Complaint[];
   registrations: RegistrationRequest[];
@@ -116,15 +117,13 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   onLogout,
   onAuthUpdate,
 }) => {
-  const [tab, setTab] = useState<StudentTab>('home');
-  const [profileSub, setProfileSub] = useState<ProfileSubView>(null);
+  const initialStudentNav = useMemo(() => getSavedStudentNav(), []);
+  const [tab, setTab] = useState<StudentTab>(initialStudentNav.tab);
+  const [profileSub, setProfileSub] = useState<ProfileSubView>(initialStudentNav.profileSub);
 
   const [user, setUser] = useState<PublicUser>(initialUser);
   const [settings, setSettings] = useState<LibrarySettings>(initialSettings);
   const [shifts, setShifts] = useState<Shift[]>(initialShifts);
-  const [today, setToday] = useState<string>(getIstToday());
-  const [streak, setStreak] = useState<number>(0);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [registrations, setRegistrations] = useState<RegistrationRequest[]>([]);
@@ -152,11 +151,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [seats, setSeats] = useState<SeatView[]>([]);
   const [loadingSeats, setLoadingSeats] = useState(false);
 
-  // Scanners & Registration Flow
+  // Registration QR Flow
   const [regScannerOpen, setRegScannerOpen] = useState(false);
-  const [verifiedRegQr, setVerifiedRegQr] = useState<string | null>(null);
-  const [gateScannerOpen, setGateScannerOpen] = useState(false);
-  const [scanFeedback, setScanFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [verifiedRegQr, setVerifiedRegQr] = useState<string | null>(() => getSavedActiveRegQr());
 
   // Modals
   const [helpOpen, setHelpOpen] = useState(false);
@@ -170,17 +167,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [downloadedCardId, setDownloadedCardId] = useState<'rate' | 'front' | 'facilities' | null>(null);
   const [copiedWifi, setCopiedWifi] = useState(false);
 
-  // Attendance Tab state
-  const [attMonthDate, setAttMonthDate] = useState<Date>(() => new Date());
-  const [attFilter, setAttFilter] = useState<'ALL' | 'PRESENT' | 'ABSENT'>('ALL');
-
   // Complaints state
   const [cmpCategory, setCmpCategory] = useState<ComplaintCategory>('Wi-Fi');
   const [cmpSubject, setCmpSubject] = useState('');
   const [cmpDesc, setCmpDesc] = useState('');
   const [cmpPhoto, setCmpPhoto] = useState('');
+  const [cmpPhotoUploading, setCmpPhotoUploading] = useState(false);
   const [cmpSubmitting, setCmpSubmitting] = useState(false);
   const [cmpMsg, setCmpMsg] = useState('');
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarMsg, setAvatarMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Change Password state
   const [curPass, setCurPass] = useState('');
@@ -197,9 +193,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setUser(data.user);
       setSettings(data.settings);
       setShifts(data.shifts);
-      setToday(data.today);
-      setStreak(data.streak);
-      setAttendance(data.attendance);
       setPayments(data.payments);
       setComplaints(data.complaints);
       setRegistrations(data.registrations);
@@ -223,14 +216,31 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }, []);
 
   useEffect(() => {
+    saveStudentNav(tab, profileSub);
+  }, [tab, profileSub]);
+
+  useEffect(() => {
+    saveActiveRegQr(verifiedRegQr);
+  }, [verifiedRegQr]);
+
+  useEffect(() => {
     void loadDashboard();
-    const es = new EventSource('/api/events');
-    es.onmessage = () => {
+    const stopSync = subscribeLiveSync(() => {
       void loadDashboard();
       void loadSeats(seatShiftId);
+    });
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        void loadDashboard();
+        void loadSeats(seatShiftId);
+      }
     };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('pageshow', handleResume);
     return () => {
-      es.close();
+      stopSync();
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('pageshow', handleResume);
     };
   }, [loadDashboard, loadSeats, seatShiftId]);
 
@@ -238,29 +248,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     void loadSeats(seatShiftId);
   }, [seatShiftId, loadSeats]);
 
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab, profileSub]);
+
   // Derived values
-  const isMembershipActive = user.membershipStatus === 'ACTIVE';
   const activeShift = shifts.find((s) => s.id === user.shiftId);
   const daysLeft = getDaysRemaining(user.membershipExpiryDate);
-  const activeAttendance = useMemo(
-    () => (isMembershipActive ? attendance : []),
-    [isMembershipActive, attendance]
-  );
-  const activeStreak = isMembershipActive ? streak : 0;
-  const todayAttendance =
-    activeAttendance.find((a) => a.date === today) ||
-    activeAttendance.find((a) => a.status === 'INSIDE');
   const latestPendingReg = registrations.find((r) => r.status === 'PENDING');
   const latestDeclinedReg = registrations.find((r) => r.status === 'DECLINED');
 
-  // Live clock tick for active study sessions, 24h midnight day rollover, and timed announcement auto-removal
+  // Timed announcement auto-removal tick
   const [nowTick, setNowTick] = useState(Date.now());
   const hasTimedAnnouncements = announcements.some((a) => Boolean(a.expiresAt));
   useEffect(() => {
-    if (todayAttendance?.status !== 'INSIDE' && !hasTimedAnnouncements) return;
+    if (!hasTimedAnnouncements) return;
     const t = setInterval(() => setNowTick(Date.now()), 15000);
     return () => clearInterval(t);
-  }, [todayAttendance?.status, hasTimedAnnouncements]);
+  }, [hasTimedAnnouncements]);
 
   // Active (non-expired) announcements & one-time Home pop-up tracking
   const activeAnnouncements = useMemo(
@@ -323,33 +328,41 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     [user.id]
   );
 
-  const todayStudyMinutes = useMemo(() => {
-    if (!isMembershipActive) return 0;
-    const currentIstDay = getIstToday();
-    const dayKey = currentIstDay > today ? currentIstDay : today;
-    return activeAttendance
-      .filter((a) => a.date === dayKey)
-      .reduce((acc, a) => {
-        if (a.status === 'COMPLETED') return acc + (a.durationMinutes || 0);
-        const liveMins = Math.max(
-          1,
-          Math.round((nowTick - new Date(a.checkInTime).getTime()) / 60000)
-        );
-        return acc + liveMins;
-      }, 0);
-  }, [isMembershipActive, activeAttendance, today, nowTick]);
-
-  const todayDurationDisplay = useMemo(() => {
-    if (!todayAttendance) return '0h 0m';
-    if (todayAttendance.status === 'COMPLETED') {
-      return formatDuration(todayAttendance.durationMinutes);
-    }
-    const mins = Math.max(
-      1,
-      Math.round((nowTick - new Date(todayAttendance.checkInTime).getTime()) / 60000)
-    );
-    return `${formatDuration(mins)} (Live)`;
-  }, [todayAttendance, nowTick]);
+  // Step-by-step back navigation (YouTube / WhatsApp style)
+  useBackStep(
+    tab !== 'home',
+    () => {
+      setProfileSub(null);
+      setTab('home');
+    },
+    20,
+    'student-portal-tab'
+  );
+  useBackStep(
+    tab === 'profile' && profileSub !== null,
+    () => setProfileSub(null),
+    30,
+    'student-profile-subview'
+  );
+  useBackStep(
+    verifiedRegQr !== null,
+    () => {
+      clearRegFormDraft();
+      setVerifiedRegQr(null);
+    },
+    30,
+    'student-qr-registration-form'
+  );
+  useBackStep(
+    Boolean(popupAnnouncement) && !verifiedRegQr,
+    () => {
+      if (popupAnnouncement) {
+        handleDismissAnnouncementPopup(popupAnnouncement.id);
+      }
+    },
+    40,
+    'student-announcement-popup'
+  );
 
   // Verify Registration QR
   const handleVerifyRegQr = async (payload: string) => {
@@ -359,26 +372,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     });
     setRegScannerOpen(false);
     setVerifiedRegQr(payload);
-  };
-
-  // Scan Entrance Gate QR
-  const handleGateScan = async (payload: string) => {
-    const res = await apiRequest<{ action: 'CHECKED_IN' | 'CHECKED_OUT'; record: AttendanceRecord }>(
-      '/api/student/attendance/scan',
-      {
-        method: 'POST',
-        body: JSON.stringify({ payload }),
-      }
-    );
-    setGateScannerOpen(false);
-    setScanFeedback({
-      type: 'ok',
-      text:
-        res.action === 'CHECKED_IN'
-          ? `Checked IN at ${formatIstTime(res.record.checkInTime)}. Happy studying!`
-          : `Checked OUT at ${formatIstTime(res.record.checkOutTime)}. Session duration: ${formatDuration(res.record.durationMinutes)}.`,
-    });
-    await loadDashboard();
   };
 
   // Submit Complaint
@@ -441,105 +434,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   };
 
-  // Attendance Calendar computations
-  const monthYearLabel = new Intl.DateTimeFormat('en-IN', {
-    month: 'long',
-    year: 'numeric',
-  }).format(attMonthDate);
 
-  const monthKey = `${attMonthDate.getFullYear()}-${String(attMonthDate.getMonth() + 1).padStart(2, '0')}`;
-  const daysInMonth = new Date(attMonthDate.getFullYear(), attMonthDate.getMonth() + 1, 0).getDate();
-  const firstDayWeekday = (new Date(attMonthDate.getFullYear(), attMonthDate.getMonth(), 1).getDay() + 6) % 7; // Mon=0
-
-  const membershipStartIso = isMembershipActive ? user.membershipStartDate : null;
-  const membershipExpiryIso = isMembershipActive ? user.membershipExpiryDate : null;
-
-  const activeCycle = useMemo(
-    () =>
-      isMembershipActive
-        ? getCurrentAttendanceCycle(membershipStartIso, membershipExpiryIso, today)
-        : null,
-    [isMembershipActive, membershipStartIso, membershipExpiryIso, today]
-  );
-
-  // Month attendance lookup (only valid while membership is active and from membershipStartDate onward)
-  const monthAttendanceMap = useMemo(() => {
-    const map = new Map<string, AttendanceRecord[]>();
-    if (!isMembershipActive) return map;
-    for (const rec of activeAttendance) {
-      if (
-        rec.date.startsWith(monthKey) &&
-        (!membershipStartIso || rec.date >= membershipStartIso) &&
-        (!membershipExpiryIso || rec.date <= membershipExpiryIso)
-      ) {
-        const arr = map.get(rec.date) || [];
-        arr.push(rec);
-        map.set(rec.date, arr);
-      }
-    }
-    return map;
-  }, [activeAttendance, monthKey, isMembershipActive, membershipStartIso, membershipExpiryIso]);
-
-  // 1-Month Shift Cycle attendance metrics (resets cleanly on each monthly shift cycle and on expiry)
-  const cycleAttendanceRecords = useMemo(() => {
-    if (!isMembershipActive || !activeCycle) return [];
-    return activeAttendance.filter(
-      (a) => a.date >= activeCycle.cycleStart && a.date <= activeCycle.elapsedEnd
-    );
-  }, [isMembershipActive, activeCycle, activeAttendance]);
-
-  const cycleUniqueDaysPresent = useMemo(
-    () => new Set(cycleAttendanceRecords.map((a) => a.date)).size,
-    [cycleAttendanceRecords]
-  );
-  const cycleElapsedDays = activeCycle ? activeCycle.elapsedDays : 0;
-  const cyclePercentage =
-    isMembershipActive && cycleElapsedDays > 0
-      ? Math.min(100, Math.round((cycleUniqueDaysPresent / cycleElapsedDays) * 100))
-      : 0;
-
-  const allMonthRows = useMemo(() => {
-    if (!isMembershipActive || !membershipStartIso) return [];
-    const rows: Array<{
-      date: string;
-      present: boolean;
-      record?: AttendanceRecord;
-    }> = [];
-    const monthStartStr = `${monthKey}-01`;
-    const monthEndStr = `${monthKey}-${String(daysInMonth).padStart(2, '0')}`;
-    const windowStart = membershipStartIso > monthStartStr ? membershipStartIso : monthStartStr;
-    let windowEnd = monthEndStr;
-    if (today < windowEnd) windowEnd = today;
-    if (membershipExpiryIso && membershipExpiryIso < windowEnd) windowEnd = membershipExpiryIso;
-    if (windowEnd < windowStart) return [];
-
-    const startDay = Number(windowStart.slice(8, 10));
-    const endDay = Number(windowEnd.slice(8, 10));
-    for (let d = endDay; d >= startDay; d--) {
-      const dateStr = `${monthKey}-${String(d).padStart(2, '0')}`;
-      const recs = monthAttendanceMap.get(dateStr);
-      if (recs && recs.length > 0) {
-        rows.push({ date: dateStr, present: true, record: recs[0] });
-      } else {
-        rows.push({ date: dateStr, present: false });
-      }
-    }
-    return rows;
-  }, [isMembershipActive, membershipStartIso, membershipExpiryIso, monthKey, daysInMonth, today, monthAttendanceMap]);
-
-  const monthPresentCount = useMemo(
-    () => allMonthRows.filter((r) => r.present).length,
-    [allMonthRows]
-  );
-  const monthAbsentCount = useMemo(
-    () => allMonthRows.filter((r) => !r.present).length,
-    [allMonthRows]
-  );
-  const monthRecordRows = useMemo(() => {
-    if (attFilter === 'PRESENT') return allMonthRows.filter((r) => r.present);
-    if (attFilter === 'ABSENT') return allMonthRows.filter((r) => !r.present);
-    return allMonthRows;
-  }, [allMonthRows, attFilter]);
 
   if (verifiedRegQr) {
     return (
@@ -548,8 +443,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         settings={settings}
         shifts={shifts}
         existingUser={user}
-        onBack={() => setVerifiedRegQr(null)}
+        onBack={() => {
+          clearRegFormDraft();
+          setVerifiedRegQr(null);
+        }}
         onSuccess={(token, updatedUser) => {
+          clearRegFormDraft();
           setVerifiedRegQr(null);
           onAuthUpdate(token, updatedUser);
           setUser(updatedUser);
@@ -656,7 +555,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               [
                 { id: 'home', label: 'Home', icon: Home },
                 { id: 'seats', label: 'Seats', icon: Armchair },
-                { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
                 { id: 'payments', label: 'Payments', icon: CreditCard },
                 { id: 'profile', label: 'Profile', icon: UserIcon },
               ] as const
@@ -738,27 +636,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </button>
             </div>
 
-            {scanFeedback && (
-              <div
-                className={`p-4 rounded-2xl border flex items-center justify-between gap-3 text-sm font-medium animate-toast-pop ${
-                  scanFeedback.type === 'ok'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
-                    : 'bg-red-50 border-red-200 text-red-700'
-                }`}
-              >
-                <span>{scanFeedback.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setScanFeedback(null)}
-                  className="text-xs font-bold underline shrink-0"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left Column (7 cols): Membership & Attendance */}
+              {/* Left Column (7 cols): Membership */}
               <div className="lg:col-span-7 space-y-5">
                 {/* Membership Card — NO direct Get Admission button! */}
                 {user.membershipStatus === 'ACTIVE' && (
@@ -775,11 +654,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
                       <div>
                         <p className="font-mono-num text-3xl font-extrabold">
-                          Seat #{String(user.seatNumber || 0).padStart(2, '0')}
+                          Seat {formatSeatCode(user.seatNumber)}
                         </p>
                         <p className="text-sm text-emerald-100 mt-1">
                           {activeShift ? `${activeShift.name} (${activeShift.startTime} – ${activeShift.endTime})` : 'Assigned Shift'} ·{' '}
-                          {user.seatNumber && user.seatNumber <= 40 ? 'Boys Section' : 'Girls Section'}
+                          {user.seatNumber ? getSeatSectionLabel(user.seatNumber) : 'Library Wing'}
                         </p>
                       </div>
                       <div className="text-left sm:text-right">
@@ -825,7 +704,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </h2>
                     <p className="text-sm text-slate-700 dark:text-slate-300 mt-1.5 leading-relaxed">
                       {latestPendingReg
-                        ? `Requested Seat #${String(latestPendingReg.seatNumber).padStart(2, '0')} (${latestPendingReg.shiftName} · ${latestPendingReg.planDuration} Month · ₹${latestPendingReg.feeAmount}). `
+                        ? `Requested Seat ${formatSeatCode(latestPendingReg.seatNumber)} (${latestPendingReg.shiftName} · ${latestPendingReg.planDuration} Month · ₹${latestPendingReg.feeAmount}). `
                         : ''}
                       Library Admin is verifying your Aadhaar and profile photo. Once approved, your seat and Wi-Fi credentials will unlock automatically.
                     </p>
@@ -882,78 +761,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
 
-                {/* Today's Attendance & Entrance Gate QR Scan */}
-                <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
-                        Today&apos;s Attendance
-                      </h2>
-                      <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-xs font-bold whitespace-nowrap">
-                        <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        <span>Streak: {activeStreak} {activeStreak === 1 ? 'Day' : 'Days'}</span>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 ${
-                        todayAttendance?.status === 'INSIDE'
-                          ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
-                          : todayAttendance?.status === 'COMPLETED'
-                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {todayAttendance?.status === 'INSIDE'
-                        ? 'INSIDE LIBRARY'
-                        : todayAttendance?.status === 'COMPLETED'
-                        ? 'CHECKED OUT'
-                        : 'NOT SCANNED'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-3 mt-4 pt-4 border-t border-[#DCE8DF] dark:border-slate-800">
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Entry</p>
-                      <p className="font-mono-num text-sm sm:text-base font-bold text-slate-900 dark:text-white mt-0.5 flex items-center min-h-[24px]">
-                        {todayAttendance?.checkInTime ? (
-                          formatIstTime(todayAttendance.checkInTime)
-                        ) : (
-                          <span className="inline-block w-8 h-[2px] rounded-full bg-slate-400 dark:bg-slate-500" aria-label="Not recorded" />
-                        )}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Exit</p>
-                      <p className="font-mono-num text-sm sm:text-base font-bold text-slate-900 dark:text-white mt-0.5 flex items-center min-h-[24px]">
-                        {todayAttendance?.status === 'INSIDE' ? (
-                          'Active'
-                        ) : todayAttendance?.checkOutTime ? (
-                          formatIstTime(todayAttendance.checkOutTime)
-                        ) : (
-                          <span className="inline-block w-8 h-[2px] rounded-full bg-slate-400 dark:bg-slate-500" aria-label="Not recorded" />
-                        )}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Duration</p>
-                      <p className="font-mono-num text-sm sm:text-base font-bold text-[#0B4F28] dark:text-emerald-400 mt-0.5">
-                        {todayDurationDisplay}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={user.membershipStatus !== 'ACTIVE'}
-                    onClick={() => setGateScannerOpen(true)}
-                    className="mt-5 w-full py-3.5 px-5 rounded-2xl bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <QrCode className="w-4 h-4" />
-                    {todayAttendance?.status === 'INSIDE'
-                      ? 'Scan Entrance QR to Exit'
-                      : 'Scan Entrance QR to Enter'}
-                  </button>
-                </div>
               </div>
 
               {/* Right Column (5 cols): Wi-Fi, Quick Actions, Announcements */}
@@ -1027,11 +834,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3.5">
                     Quick Actions
                   </h3>
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     {[
                       { label: 'Seats', icon: Armchair, action: () => setTab('seats') },
                       { label: 'Payment', icon: CreditCard, action: () => setTab('payments') },
-                      { label: 'Attendance', icon: CalendarCheck, action: () => setTab('attendance') },
                       {
                         label: 'Complaint',
                         icon: MessageSquareWarning,
@@ -1121,7 +927,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   Live Seat Availability (80 Seats)
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Boys Section: Seats 01–40 · Girls Section: Seats 41–80 · Full Shift automatically syncs Shift 1 & Shift 2
+                  Girls: S1–S12, S23–S36 · Admin Desk: S13–S22, S37–S40 · Boys: S41–S80 · Full Shift syncs Shift 1 &amp; Shift 2
                 </p>
               </div>
               {user.membershipStatus !== 'ACTIVE' && (
@@ -1178,284 +984,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           </div>
         )}
 
-        {/* ATTENDANCE TAB */}
-        {tab === 'attendance' && (
-          <div className="space-y-6 animate-view-enter">
-            {/* Header with Month Switcher */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h1 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
-                  Attendance & Study Tracker
-                </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Real-time Entrance QR check-in/out logs with exact study duration
-                </p>
-              </div>
-              <div className="inline-flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-2 py-1.5 self-start">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAttMonthDate((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))
-                  }
-                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  aria-label="Previous month"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="text-sm font-bold px-2 whitespace-nowrap">{monthYearLabel}</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAttMonthDate((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1))
-                  }
-                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                  aria-label="Next month"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              {/* Left: Progress, Streak, KPIs, Calendar */}
-              <div className="lg:col-span-5 space-y-5">
-                {!isMembershipActive && (
-                  <div className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 p-4 text-xs text-red-700 dark:text-red-300 font-medium">
-                    Your membership is currently inactive or expired. Attendance tracking, percentage, and streak reset to zero until membership is renewed.
-                  </div>
-                )}
-
-                {/* Attendance Percentage Card (Compact) */}
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 px-4 py-3 shadow-xs flex items-center gap-3">
-                  <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-mono-num text-xs font-bold whitespace-nowrap shrink-0">
-                    {cyclePercentage}% Attendance
-                  </span>
-                  <div className="flex-1 h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#0B4F28] rounded-full transition-all duration-300"
-                      style={{ width: `${Math.min(100, cyclePercentage)}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* 3 Summary Stats */}
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-3.5">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Present</p>
-                    <p className="font-mono-num text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400 mt-1">
-                      {cycleUniqueDaysPresent} {cycleUniqueDaysPresent === 1 ? 'Day' : 'Days'}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-3.5">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Study Time</p>
-                    <p className="font-mono-num text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400 mt-1">
-                      {formatDuration(todayStudyMinutes)}
-                    </p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      Today · 24h reset
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-3.5">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Streak</p>
-                    <p className="font-mono-num text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400 mt-1">
-                      {activeStreak} {activeStreak === 1 ? 'Day' : 'Days'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Calendar Grid */}
-                <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 shadow-xs">
-                  <div className="grid grid-cols-7 gap-1 text-center text-xs font-bold text-slate-500 dark:text-slate-400 mb-3">
-                    {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
-                      <div key={i}>{d}</div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-7 gap-1.5 text-center">
-                    {Array.from({ length: firstDayWeekday }).map((_, i) => (
-                      <div key={`empty-${i}`} className="h-9" />
-                    ))}
-                    {Array.from({ length: daysInMonth }).map((_, idx) => {
-                      const day = idx + 1;
-                      const dateStr = `${monthKey}-${String(day).padStart(2, '0')}`;
-                      const isInMembershipWindow = Boolean(
-                        isMembershipActive &&
-                          membershipStartIso &&
-                          dateStr >= membershipStartIso &&
-                          (!membershipExpiryIso || dateStr <= membershipExpiryIso)
-                      );
-                      const isAttended = isInMembershipWindow && monthAttendanceMap.has(dateStr);
-                      const isToday = dateStr === today;
-                      const isMissedPastDay =
-                        isInMembershipWindow && dateStr < today && !isAttended;
-                      return (
-                        <div
-                          key={day}
-                          className={`h-9 w-9 mx-auto rounded-full flex items-center justify-center font-mono-num text-xs font-semibold ${
-                            isAttended
-                              ? 'bg-[#0B4F28] text-white shadow-xs'
-                              : isMissedPastDay
-                              ? 'bg-[#D92D20] text-white shadow-xs'
-                              : isToday
-                              ? 'border-2 border-[#0B4F28] text-[#0B4F28] dark:text-emerald-400 font-bold'
-                              : 'text-slate-400 dark:text-slate-600'
-                          }`}
-                        >
-                          {day}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Calendar Legend */}
-                  <div className="mt-4 pt-3.5 border-t border-[#DCE8DF] dark:border-slate-800 flex flex-wrap items-center justify-center gap-4 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-full bg-[#0B4F28] inline-block" />
-                      Present
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-full bg-[#D92D20] inline-block" />
-                      Missed
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="w-3 h-3 rounded-full border-2 border-[#0B4F28] inline-block" />
-                      Today
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Right: Attendance Records with crisp single-line filter buttons */}
-              <div className="lg:col-span-7 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                    Attendance Records
-                  </h2>
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                    {(
-                      [
-                        { id: 'ALL', label: `All (${allMonthRows.length})` },
-                        {
-                          id: 'PRESENT',
-                          label: `Present (${monthPresentCount})`,
-                        },
-                        {
-                          id: 'ABSENT',
-                          label: `Absent (${monthAbsentCount})`,
-                        },
-                      ] as const
-                    ).map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setAttFilter(f.id)}
-                        className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                          attFilter === f.id
-                            ? 'bg-[#0B4F28] text-white'
-                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  {monthRecordRows.length === 0 ? (
-                    <div className="p-8 rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 text-center text-sm text-slate-500">
-                      {isMembershipActive
-                        ? 'No attendance records match this filter.'
-                        : 'Attendance records are cleared when membership is inactive or expired.'}
-                    </div>
-                  ) : (
-                    monthRecordRows.map((row) => (
-                      <div
-                        key={row.date}
-                        className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4"
-                      >
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                                row.present
-                                  ? 'bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-400'
-                                  : 'bg-red-50 dark:bg-red-950/40 text-[#D92D20] dark:text-red-400'
-                              }`}
-                            >
-                              {row.present ? (
-                                <CheckCircle2 className="w-4 h-4" />
-                              ) : (
-                                <AlertTriangle className="w-4 h-4" />
-                              )}
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                                {formatDateWithWeekday(row.date)}
-                              </p>
-                              <p className="text-xs text-slate-500 dark:text-slate-400">
-                                {row.present
-                                  ? `${row.record?.shiftName || 'Study Session'} · Seat #${String(row.record?.seatNumber || user.seatNumber || 0).padStart(2, '0')}`
-                                  : 'No library attendance recorded'}
-                              </p>
-                            </div>
-                          </div>
-                          <span
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 ${
-                              row.present
-                                ? 'bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300'
-                                : 'bg-red-50 dark:bg-red-950/40 text-[#D92D20] dark:text-red-300'
-                            }`}
-                          >
-                            {row.present ? 'PRESENT' : 'ABSENT'}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 mt-3.5 pt-3.5 border-t border-[#DCE8DF] dark:border-slate-800 text-xs">
-                          <div>
-                            <p className="text-slate-500 dark:text-slate-400">Entry Time</p>
-                            <p className="font-mono-num font-bold text-slate-900 dark:text-white mt-0.5 flex items-center min-h-[18px]">
-                              {row.record?.checkInTime ? (
-                                formatIstTime(row.record.checkInTime)
-                              ) : (
-                                <span className="inline-block w-7 h-[2px] rounded-full bg-slate-400 dark:bg-slate-500" aria-label="Not recorded" />
-                              )}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-slate-500 dark:text-slate-400">Exit Time</p>
-                            <p className="font-mono-num font-bold text-slate-900 dark:text-white mt-0.5 flex items-center min-h-[18px]">
-                              {row.record ? (
-                                row.record.status === 'INSIDE' ? (
-                                  'Inside Now'
-                                ) : row.record.checkOutTime ? (
-                                  formatIstTime(row.record.checkOutTime)
-                                ) : (
-                                  <span className="inline-block w-7 h-[2px] rounded-full bg-slate-400 dark:bg-slate-500" aria-label="Not recorded" />
-                                )
-                              ) : (
-                                <span className="inline-block w-7 h-[2px] rounded-full bg-slate-400 dark:bg-slate-500" aria-label="Not recorded" />
-                              )}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-slate-500 dark:text-slate-400">Duration</p>
-                            <p className="font-mono-num font-bold text-[#0B4F28] dark:text-emerald-400 mt-0.5">
-                              {row.record
-                                ? row.record.status === 'INSIDE'
-                                  ? 'Live'
-                                  : formatDuration(row.record.durationMinutes)
-                                : '0h 0m'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* PAYMENTS TAB — OFFICIAL RECEIPTS ONLY */}
         {tab === 'payments' && (
@@ -1489,7 +1018,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     >
                       <div>
                         <p className="text-xs font-bold text-slate-900 dark:text-white">
-                          ₹{p.amount.toLocaleString('en-IN')} · Seat #{String(p.seatNumber).padStart(2, '0')} · {p.shiftName} ({p.planDuration} Mo)
+                          ₹{p.amount.toLocaleString('en-IN')} · Seat {formatSeatCode(p.seatNumber)} · {p.shiftName} ({p.planDuration} Mo)
                         </p>
                         <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
                           {p.status === 'PENDING'
@@ -1566,7 +1095,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                       <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1">
                         <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          Seat #{String(p.seatNumber).padStart(2, '0')} ({p.seatNumber <= 40 ? 'Boys' : 'Girls'}) · {p.shiftName} ({p.planDuration} Month)
+                          Seat {formatSeatCode(p.seatNumber)} ({getSeatSectionLabel(p.seatNumber)}) · {p.shiftName} ({p.planDuration} Month)
                         </p>
                         <p className="text-slate-500 dark:text-slate-400 font-mono-num">
                           Duration: {formatDisplayDate(p.validFrom)} To {formatDisplayDate(p.validTo)}
@@ -1618,7 +1147,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <div>
                         <p className="text-xs text-slate-500">Gender & Section</p>
                         <p className="font-bold mt-0.5">
-                          {user.gender} ({user.gender === 'Male' ? 'Boys 01–40' : 'Girls 41–80'})
+                          {user.gender} ({user.gender === 'Male' ? 'Boys: S41–S80' : 'Girls: S1–S12, S23–S36'})
                         </p>
                       </div>
                       <div>
@@ -1699,7 +1228,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <div>
                         <p className="text-xs text-slate-500">Allotted Seat</p>
                         <p className="font-mono-num font-bold mt-0.5">
-                          {user.seatNumber ? `Seat #${String(user.seatNumber).padStart(2, '0')}` : 'Not allotted'}
+                          {user.seatNumber ? `Seat ${formatSeatCode(user.seatNumber)}` : 'Not allotted'}
                         </p>
                       </div>
                       <div>
@@ -1901,22 +1430,55 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       </div>
                       <div>
                         <label className="w-full py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-[#0B4F28] dark:text-emerald-400 flex items-center justify-center gap-2 cursor-pointer">
-                          <ImagePlus className="w-4 h-4" />
-                          {cmpPhoto ? 'Photo Proof Attached ✓' : '+ Attach Photo Proof (Optional)'}
+                          {cmpPhotoUploading ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <ImagePlus className="w-4 h-4" />
+                          )}
+                          {cmpPhotoUploading
+                            ? 'Compressing & Uploading...'
+                            : cmpPhoto
+                            ? 'Photo Proof Attached ✓'
+                            : '+ Attach Photo Proof (Optional)'}
                           <input
                             type="file"
                             accept="image/*"
+                            disabled={cmpPhotoUploading}
                             onChange={async (e) => {
                               const f = e.target.files?.[0];
+                              e.target.value = '';
                               if (!f) return;
-                              const url = await compressAndUploadImage(f, 'cmp');
-                              setCmpPhoto(url);
+                              setCmpPhotoUploading(true);
+                              setCmpMsg('');
+                              try {
+                                const url = await compressAndUploadImage(f, 'cmp');
+                                setCmpPhoto(url);
+                              } catch (err) {
+                                setCmpMsg(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to compress or upload photo proof.'
+                                );
+                              } finally {
+                                setCmpPhotoUploading(false);
+                              }
                             }}
                             className="hidden"
                           />
                         </label>
                       </div>
-                      {cmpMsg && <p className="text-xs font-semibold text-emerald-700">{cmpMsg}</p>}
+                      {cmpMsg && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            cmpMsg.toLowerCase().includes('fail') ||
+                            cmpMsg.toLowerCase().includes('please select')
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {cmpMsg}
+                        </p>
+                      )}
                       <button
                         type="submit"
                         disabled={cmpSubmitting}
@@ -2165,19 +1727,45 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#0B4F28] text-white flex items-center justify-center border-2 border-white dark:border-slate-900 cursor-pointer"
                       title="Update photo"
                     >
-                      <Camera className="w-3.5 h-3.5" />
+                      {avatarUploading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
                       <input
                         type="file"
                         accept="image/*"
+                        disabled={avatarUploading}
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
+                          e.target.value = '';
                           if (!f) return;
-                          const url = await compressAndUploadImage(f, 'avatar');
-                          const res = await apiRequest<{ user: PublicUser }>('/api/student/profile/photo', {
-                            method: 'PATCH',
-                            body: JSON.stringify({ photoUrl: url }),
-                          });
-                          if (res.user) setUser(res.user);
+                          setAvatarUploading(true);
+                          setAvatarMsg(null);
+                          try {
+                            const url = await compressAndUploadImage(f, 'avatar');
+                            const res = await apiRequest<{ user: PublicUser }>(
+                              '/api/student/profile/photo',
+                              {
+                                method: 'PATCH',
+                                body: JSON.stringify({ photoUrl: url }),
+                              }
+                            );
+                            if (res.user) {
+                              setUser(res.user);
+                              setAvatarMsg({ type: 'ok', text: 'Profile photo updated.' });
+                            }
+                          } catch (err) {
+                            setAvatarMsg({
+                              type: 'err',
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Could not upload profile photo.',
+                            });
+                          } finally {
+                            setAvatarUploading(false);
+                          }
                         }}
                         className="hidden"
                       />
@@ -2187,6 +1775,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <p className="font-mono-num text-sm text-slate-500 dark:text-slate-400">
                     +91 {user.mobile}
                   </p>
+                  {avatarMsg && (
+                    <p
+                      className={`text-xs font-semibold mt-1.5 ${
+                        avatarMsg.type === 'ok'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {avatarMsg.text}
+                    </p>
+                  )}
                 </div>
 
                 {/* Profile Menu List */}
@@ -2309,12 +1908,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-[#DCE8DF] dark:border-slate-800">
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div className="grid grid-cols-4 h-16 items-center">
           {(
             [
               { id: 'home', label: 'Home', icon: Home },
               { id: 'seats', label: 'Seats', icon: Armchair },
-              { id: 'attendance', label: 'Attendance', icon: CalendarCheck },
               { id: 'payments', label: 'Payments', icon: CreditCard },
               { id: 'profile', label: 'Profile', icon: UserIcon },
             ] as const
@@ -2358,15 +1956,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         onScanSuccess={handleVerifyRegQr}
       />
 
-      {/* Entrance Gate QR Camera Scanner */}
-      <QrCameraScannerModal
-        isOpen={gateScannerOpen}
-        title="Scan Entrance Gate QR"
-        subtitle="Scan the Main Entrance Gate QR to Check In or Check Out"
-        onClose={() => setGateScannerOpen(false)}
-        onScanSuccess={handleGateScan}
-      />
-
       <HelpSupportModal
         isOpen={helpOpen}
         settings={settings}
@@ -2383,9 +1972,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   receiptPayment.hasAadhaarKyc ??
                   Boolean(
                     user.aadhaarFrontUrl ||
+                      user.aadhaarBackUrl ||
                       user.aadhaarUrl ||
                       user.aadhaarNumber ||
-                      registrations.some((r) => Boolean(r.aadhaarUrl || r.aadhaarNumber))
+                      registrations.some((r) => Boolean(r.aadhaarFrontUrl || r.aadhaarUrl || r.aadhaarNumber))
                   ),
                 aadhaarNumber:
                   receiptPayment.aadhaarNumber ||
@@ -2393,9 +1983,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   registrations.find((r) => Boolean(r.aadhaarNumber))?.aadhaarNumber ||
                   null,
                 studentAddress:
-                  receiptPayment.studentAddress ||
-                  user.address ||
-                  registrations.find((r) => Boolean(r.address))?.address ||
+                  (receiptPayment.studentAddress || '').trim() ||
+                  (user.address || '').trim() ||
+                  (registrations.find((r) => Boolean((r.address || '').trim()))?.address || '').trim() ||
                   null,
               }
             : null

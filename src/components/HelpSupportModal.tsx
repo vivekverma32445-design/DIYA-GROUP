@@ -2,6 +2,7 @@ import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Clock, Headphones, MapPin, MessageCircle, Phone, X } from 'lucide-react';
 import { buildWhatsAppUrl } from '../lib/api';
+import { useBackStep } from '../lib/backNavigation';
 import type { LibrarySettings } from '../types';
 
 interface HelpSupportModalProps {
@@ -15,6 +16,8 @@ export const HelpSupportModal: React.FC<HelpSupportModalProps> = ({
   settings,
   onClose,
 }) => {
+  useBackStep(isOpen, onClose, 40, 'help-support-modal');
+
   const waUrl = buildWhatsAppUrl(
     settings.primaryMobile,
     `Hello ${settings.libraryName} Admin, I need assistance regarding seat/admission/facilities.`

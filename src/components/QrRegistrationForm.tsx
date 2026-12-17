@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
@@ -30,8 +30,15 @@ import {
   evaluatePasswordStrength,
   formatAadhaarNumberInput,
   formatDisplayDate,
+  formatSeatCode,
   getIstToday,
 } from '../lib/api';
+import {
+  clearRegFormDraft,
+  getSavedRegFormDraft,
+  saveRegFormDraft,
+} from '../lib/appState';
+import { useBackStep } from '../lib/backNavigation';
 import type { Gender, LibrarySettings, PublicUser, SeatView, Shift, ShiftId } from '../types';
 import { SeatGrid } from './SeatGrid';
 
@@ -52,37 +59,51 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
   onBack,
   onSuccess,
 }) => {
-  const [fullName, setFullName] = useState(existingUser?.fullName || '');
-  const [fatherName, setFatherName] = useState(existingUser?.fatherName || '');
-  const [gender, setGender] = useState<Gender>(existingUser?.gender || 'Male');
-  const [email, setEmail] = useState(existingUser?.email || '');
-  const [mobile, setMobile] = useState(existingUser?.mobile || '');
-  const [address, setAddress] = useState(existingUser?.address || '');
+  const initialDraftRef = useRef(getSavedRegFormDraft());
+  const draft = initialDraftRef.current;
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
+  const [validationAttempted, setValidationAttempted] = useState(false);
+
+  const cleanInitialField = (v?: string | null) => {
+    const s = String(v || '').trim();
+    return !s || s === '—' || s === '-' || s.toUpperCase() === 'N/A' ? '' : s;
+  };
+
+  const [fullName, setFullName] = useState(cleanInitialField(draft?.fullName ?? existingUser?.fullName));
+  const [fatherName, setFatherName] = useState(cleanInitialField(draft?.fatherName ?? existingUser?.fatherName));
+  const [gender, setGender] = useState<Gender>(draft?.gender ?? existingUser?.gender ?? 'Male');
+  const [email, setEmail] = useState(cleanInitialField(draft?.email ?? existingUser?.email));
+  const [mobile, setMobile] = useState(draft?.mobile ?? existingUser?.mobile ?? '');
+  const [address, setAddress] = useState(cleanInitialField(draft?.address ?? existingUser?.address));
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const passRules = evaluatePasswordStrength(password);
 
   const [aadhaarFrontUrl, setAadhaarFrontUrl] = useState(
-    existingUser?.aadhaarFrontUrl || existingUser?.aadhaarUrl || ''
+    draft?.aadhaarFrontUrl ?? existingUser?.aadhaarFrontUrl ?? existingUser?.aadhaarUrl ?? ''
   );
-  const [aadhaarBackUrl, setAadhaarBackUrl] = useState(existingUser?.aadhaarBackUrl || '');
+  const [aadhaarBackUrl, setAadhaarBackUrl] = useState(
+    draft?.aadhaarBackUrl ?? existingUser?.aadhaarBackUrl ?? ''
+  );
   const [aadhaarNumber, setAadhaarNumber] = useState(
-    formatAadhaarNumberInput(existingUser?.aadhaarNumber || '')
+    draft?.aadhaarNumber ?? formatAadhaarNumberInput(existingUser?.aadhaarNumber || '')
   );
-  const [photoUrl, setPhotoUrl] = useState(existingUser?.photoUrl || '');
+  const [photoUrl, setPhotoUrl] = useState(draft?.photoUrl ?? existingUser?.photoUrl ?? '');
   const [uploadingAadhaarFront, setUploadingAadhaarFront] = useState(false);
   const [uploadingAadhaarBack, setUploadingAadhaarBack] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [shiftId, setShiftId] = useState<ShiftId>(
-    existingUser?.shiftId || shifts[0]?.id || 'shift_1'
+    (draft?.shiftId as ShiftId | undefined) || existingUser?.shiftId || shifts[0]?.id || 'shift_1'
   );
-  const [planDuration, setPlanDuration] = useState<1 | 2 | 3>(1);
-  const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
+  const [planDuration, setPlanDuration] = useState<1 | 2 | 3>(draft?.planDuration ?? 1);
+  const [selectedSeat, setSelectedSeat] = useState<number | null>(draft?.selectedSeat ?? null);
 
-  const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'CASH'>('UPI');
-  const [utr, setUtr] = useState('');
-  const [paymentScreenshotUrl, setPaymentScreenshotUrl] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'CASH'>(draft?.paymentMethod ?? 'UPI');
+  const [utr, setUtr] = useState(draft?.utr ?? '');
+  const [paymentScreenshotUrl, setPaymentScreenshotUrl] = useState(
+    draft?.paymentScreenshotUrl ?? ''
+  );
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState('');
   const [copiedUpi, setCopiedUpi] = useState(false);
@@ -96,6 +117,17 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
     user: PublicUser;
   } | null>(null);
 
+  useBackStep(
+    Boolean(submittedResult),
+    () => {
+      if (submittedResult) {
+        onSuccess(submittedResult.token, submittedResult.user);
+      }
+    },
+    35,
+    'qr-reg-submitted-screen'
+  );
+
   const activeShift = shifts.find((s) => s.id === shiftId) || shifts[0];
 
   const fee1Mo = calculateShiftFee(activeShift, 1);
@@ -103,9 +135,56 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
   const fee3Mo = calculateShiftFee(activeShift, 3);
   const feeAmount = calculateShiftFee(activeShift, planDuration);
 
+  const prevGenderShiftRef = useRef({ gender, shiftId });
   useEffect(() => {
-    setSelectedSeat(null);
+    if (
+      prevGenderShiftRef.current.gender !== gender ||
+      prevGenderShiftRef.current.shiftId !== shiftId
+    ) {
+      prevGenderShiftRef.current = { gender, shiftId };
+      setSelectedSeat(null);
+    }
   }, [gender, shiftId]);
+
+  useEffect(() => {
+    if (submittedResult) return;
+    saveRegFormDraft({
+      fullName,
+      fatherName,
+      gender,
+      email,
+      mobile,
+      address,
+      aadhaarFrontUrl,
+      aadhaarBackUrl,
+      aadhaarNumber,
+      photoUrl,
+      shiftId,
+      planDuration,
+      selectedSeat,
+      paymentMethod,
+      utr,
+      paymentScreenshotUrl,
+    });
+  }, [
+    submittedResult,
+    fullName,
+    fatherName,
+    gender,
+    email,
+    mobile,
+    address,
+    aadhaarFrontUrl,
+    aadhaarBackUrl,
+    aadhaarNumber,
+    photoUrl,
+    shiftId,
+    planDuration,
+    selectedSeat,
+    paymentMethod,
+    utr,
+    paymentScreenshotUrl,
+  ]);
 
   useEffect(() => {
     let mounted = true;
@@ -125,7 +204,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
 
   const cleanMobileForNote = mobile.replace(/\D/g, '').slice(-10) || 'Student';
   const paymentNote = `${activeShift?.code || 'SHIFT'} ${planDuration}Mo Seat ${
-    selectedSeat || ''
+    selectedSeat ? formatSeatCode(selectedSeat) : ''
   } ${cleanMobileForNote}`.trim();
   const upiUri = buildUpiUri(settings.upiId, settings.upiPayeeName, feeAmount, paymentNote);
 
@@ -202,67 +281,93 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
     }
   };
 
+  const failValidation = (msg: string) => {
+    setError(msg);
+    requestAnimationFrame(() => {
+      errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setValidationAttempted(true);
     setError('');
 
+    const cleanFullName = fullName.trim();
+    const cleanFatherName = fatherName.trim();
+    const cleanEmail = email.trim();
     const cleanMobile = mobile.replace(/\D/g, '').slice(-10);
-    if (!fullName.trim() || !fatherName.trim()) {
-      setError("Full Name and Father's Name are required.");
+    const cleanAddress = address.trim();
+    const aadhaarDigits = aadhaarNumber.replace(/\D/g, '');
+
+    if (cleanFullName.length < 2) {
+      failValidation('Please enter your Full Name (minimum 2 characters).');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Please enter a valid Email / Gmail address.');
+    if (
+      cleanFatherName.length < 2 ||
+      cleanFatherName === '—' ||
+      cleanFatherName === '-' ||
+      cleanFatherName.toUpperCase() === 'N/A'
+    ) {
+      failValidation("Please enter your Father's / Guardian Name.");
+      return;
+    }
+    if (gender !== 'Male' && gender !== 'Female') {
+      failValidation('Please select Male or Female gender.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      failValidation('Please enter a valid Email / Gmail address.');
       return;
     }
     if (!/^\d{10}$/.test(cleanMobile)) {
-      setError('Mobile number must be exactly 10 digits.');
-      return;
-    }
-    if (!address.trim() || address.trim().length < 4) {
-      setError('Please enter your complete residential address.');
+      failValidation('Mobile number must be exactly 10 digits.');
       return;
     }
     if (!existingUser && !passRules.valid) {
-      setError('Please create a strong password meeting all Required Password Standards.');
+      failValidation('Please create a strong password meeting all Required Password Standards.');
       return;
     }
     if (existingUser && password.trim().length > 0 && !passRules.valid) {
-      setError('New portal password must meet all Required Password Standards.');
+      failValidation('New portal password must meet all Required Password Standards.');
+      return;
+    }
+    if (cleanAddress.length < 4) {
+      failValidation('Please enter your complete residential address.');
       return;
     }
     if (!aadhaarFrontUrl) {
-      setError('Please upload or capture your Aadhaar Card Front Side photo.');
+      failValidation('Aadhaar Card Front Side photo is mandatory — please upload or capture it before submitting.');
       return;
     }
     if (!aadhaarBackUrl) {
-      setError('Please upload or capture your Aadhaar Card Back Side photo.');
+      failValidation('Aadhaar Card Back Side photo is mandatory — please upload or capture it before submitting.');
       return;
     }
-    const aadhaarDigits = aadhaarNumber.replace(/\D/g, '');
     if (aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
-      setError('Please enter a valid 12-digit Aadhaar (or 16-digit VID) number.');
+      failValidation('Please enter your valid 12-digit Aadhaar (or 16-digit VID) number.');
       return;
     }
     if (!photoUrl) {
-      setError('Please upload or capture your live Student profile photo.');
+      failValidation('Student Live / Profile photo is mandatory — please take a photo or upload it.');
       return;
     }
     if (!selectedSeat) {
-      setError(
+      failValidation(
         `Please select an available green seat in the ${
-          gender === 'Male' ? 'Boys (01–40)' : 'Girls (41–80)'
+          gender === 'Male' ? 'Boys (S41–S80)' : 'Girls (S1–S12, S23–S36)'
         } section.`
       );
       return;
     }
     if (paymentMethod === 'UPI') {
       if (!paymentScreenshotUrl) {
-        setError('Please upload your UPI payment screenshot after paying.');
+        failValidation('Please upload your UPI payment screenshot after paying.');
         return;
       }
       if (utr.trim().length < 6) {
-        setError('Please enter or paste your UPI UTR / Transaction ID (minimum 6 characters).');
+        failValidation('Please enter or paste your UPI UTR / Transaction ID (minimum 6 characters).');
         return;
       }
     }
@@ -293,6 +398,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
           paymentScreenshotUrl: paymentMethod === 'UPI' ? paymentScreenshotUrl : null,
         }),
       });
+      clearRegFormDraft();
       setSubmittedResult({ token: res.token, user: res.user });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit registration.');
@@ -355,7 +461,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
             <div className="flex justify-between gap-2">
               <span className="text-slate-500 dark:text-slate-400">Requested Seat</span>
               <span className="font-mono-num font-bold text-[#0B4F28] dark:text-emerald-400">
-                Seat #{String(selectedSeat || 0).padStart(2, '0')} (
+                Seat {formatSeatCode(selectedSeat)} (
                 {gender === 'Male' ? 'Boys' : 'Girls'})
               </span>
             </div>
@@ -413,7 +519,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} noValidate className="space-y-6">
           {/* 1. Personal & KYC Details */}
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-7 shadow-xs">
             <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white mb-4">
@@ -468,7 +574,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                           : 'bg-[#F7FAF8] dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {g === 'Male' ? 'Male (Seats 01–40)' : 'Female (Seats 41–80)'}
+                      {g === 'Male' ? 'Male (S41–S80)' : 'Female (S1–S12, S23–S36)'}
                     </button>
                   ))}
                 </div>
@@ -585,7 +691,13 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               {/* Both Sides Aadhaar Card Upload */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Aadhaar Front Side */}
-                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !aadhaarFrontUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                     Aadhaar Card — Front Side *
                   </p>
@@ -627,7 +739,13 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 </div>
 
                 {/* Aadhaar Back Side */}
-                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !aadhaarBackUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                     Aadhaar Card — Back Side *
                   </p>
@@ -695,7 +813,13 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 </div>
 
                 {/* Student Photo Upload */}
-                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !photoUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                     Student Live / Profile Photo *
                   </p>
@@ -840,15 +964,16 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                  3. Select Your Preferred Seat ({gender === 'Male' ? 'Boys: 01–40' : 'Girls: 41–80'})
+                  3. Select Your Preferred Seat (
+                  {gender === 'Male' ? 'Boys: S41–S80' : 'Girls: S1–S12 & S23–S36'})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Only available green seats in your gender section can be selected.
+                  Only available green seats in your gender section are shown and selectable.
                 </p>
               </div>
               {selectedSeat && (
                 <div className="px-3.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold whitespace-nowrap">
-                  Selected: Seat #{String(selectedSeat).padStart(2, '0')}
+                  Selected: Seat {formatSeatCode(selectedSeat)}
                 </div>
               )}
             </div>
@@ -861,6 +986,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 selectedSeat={selectedSeat}
                 onSelectSeat={(seat) => setSelectedSeat(seat.seatNumber)}
                 restrictToGender={gender}
+                registrationMode
               />
             )}
           </div>
@@ -1001,7 +1127,13 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
 
                 {/* Right: Upload Payment Screenshot + Enter/Paste UTR */}
                 <div className="md:col-span-6 space-y-4">
-                  <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
+                  <div
+                    className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                      validationAttempted && paymentMethod === 'UPI' && !paymentScreenshotUrl
+                        ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                        : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                    }`}
+                  >
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
                       1. Upload UPI Payment Screenshot *
                     </p>
@@ -1086,7 +1218,10 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
           </div>
 
           {error && (
-            <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 flex items-start gap-2.5 text-sm text-red-700 dark:text-red-300 animate-toast-pop">
+            <div
+              ref={errorBannerRef}
+              className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/50 border-2 border-red-300 dark:border-red-800 flex items-start gap-2.5 text-sm font-semibold text-red-700 dark:text-red-300 animate-toast-pop"
+            >
               <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
@@ -1106,7 +1241,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
             {submitting
               ? 'Submitting Registration to Admin...'
               : `Submit Registration (${
-                  selectedSeat ? `Seat #${String(selectedSeat).padStart(2, '0')}` : 'Select Seat'
+                  selectedSeat ? `Seat ${formatSeatCode(selectedSeat)}` : 'Select Seat'
                 } · ₹${feeAmount.toLocaleString('en-IN')} · ${paymentMethod === 'UPI' ? 'Online UPI' : 'Cash'})`}
           </button>
         </form>

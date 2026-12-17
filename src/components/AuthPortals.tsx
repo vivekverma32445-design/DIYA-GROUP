@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Lock,
   Mail,
   MonitorSmartphone,
@@ -15,8 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, evaluatePasswordStrength } from '../lib/api';
-import type { Gender, LibrarySettings, PublicUser, Shift } from '../types';
-import { BrandLogo } from './BrandLogo';
+import { getSavedAuthTab, saveAuthTab } from '../lib/appState';
+import { useBackStep } from '../lib/backNavigation';
+import type { AdminPanelScope, Gender, LibrarySettings, PublicUser, Shift } from '../types';
+import { BrandLogo, CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
 
 interface StudentAuthProps {
   settings: LibrarySettings;
@@ -30,7 +33,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
   onBack,
   onLoginSuccess,
 }) => {
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [authTab, setAuthTab] = useState<'login' | 'register'>(() => getSavedAuthTab());
 
   // Login State
   const [mobile, setMobile] = useState('');
@@ -54,6 +57,18 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
 
   // Forgot Password Modal
   const [forgotOpen, setForgotOpen] = useState(false);
+
+  useEffect(() => {
+    saveAuthTab(authTab);
+  }, [authTab]);
+
+  useBackStep(
+    authTab === 'register',
+    () => setAuthTab('login'),
+    30,
+    'student-auth-register-tab'
+  );
+  useBackStep(forgotOpen, () => setForgotOpen(false), 40, 'forgot-password-modal');
   const [forgotMobile, setForgotMobile] = useState('');
   const [forgotNewPass, setForgotNewPass] = useState('');
   const [forgotConfirmPass, setForgotConfirmPass] = useState('');
@@ -169,12 +184,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
           Back to Portals
         </button>
 
-        <motion.div
-          initial={{ opacity: 0, y: 18, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ type: 'spring', stiffness: 340, damping: 28 }}
-          className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-sm"
-        >
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-sm">
           <div className="text-center mb-5">
             <div className="flex justify-center mb-3">
               <BrandLogo customLogoUrl={settings.customLogoUrl} size="lg" />
@@ -219,15 +229,8 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
             </button>
           </div>
 
-          <AnimatePresence mode="wait">
-            {authTab === 'login' ? (
-              <motion.div
-                key="student-login-tab"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18 }}
-              >
+          {authTab === 'login' ? (
+            <div>
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -326,14 +329,9 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
                   Fill
                 </button>
               </div>
-              </motion.div>
+              </div>
             ) : (
-              <motion.form
-                key="student-register-tab"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18 }}
+              <form
                 onSubmit={handleRegister}
                 className="space-y-3.5"
               >
@@ -509,10 +507,9 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
                 After registering, tap <strong>Register for Admission</strong> on the Home screen to scan the Library QR and apply for a seat.
               </p>
-              </motion.form>
+              </form>
             )}
-          </AnimatePresence>
-        </motion.div>
+        </div>
       </div>
 
       <AnimatePresence>
@@ -645,29 +642,70 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
 
 interface AdminAuthScreenProps {
   settings: LibrarySettings;
+  panelTarget?: AdminPanelScope;
   onBack: () => void;
   onLoginSuccess: (token: string, user: PublicUser) => void;
 }
 
 export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   settings,
+  panelTarget = 'library',
   onBack,
   onLoginSuccess,
 }) => {
+  const isCafeSac = panelTarget === 'cyber-sac';
+
   const [mobile, setMobile] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  // Forgot Password via Master Key (Cyber Cafe & SAC Admin only)
+  const [forgotMode, setForgotMode] = useState(false);
+  const [masterKey, setMasterKey] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showMasterKey, setShowMasterKey] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+
+  useBackStep(
+    isCafeSac && forgotMode,
+    () => {
+      setForgotMode(false);
+      setError('');
+    },
+    25,
+    'cafe-admin-forgot'
+  );
+
+  useEffect(() => {
+    setError('');
+    setSuccessMsg('');
+    setMobile('');
+    setPassword('');
+    setForgotMode(false);
+    setMasterKey('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+  }, [isCafeSac]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setSuccessMsg('');
     setLoading(true);
     try {
       const res = await apiRequest<{ token: string; user: PublicUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ mobile, password, role: 'admin' }),
+        body: JSON.stringify({
+          mobile,
+          password,
+          role: 'admin',
+          adminPanel: panelTarget,
+        }),
       });
       onLoginSuccess(res.token, res.user);
     } catch (err) {
@@ -677,118 +715,337 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
     }
   };
 
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    if (!masterKey.trim()) {
+      setError('Please enter your Administrator Master Key.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError('New password and Confirm password do not match.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message?: string }>(
+        '/api/auth/cafe-admin/forgot-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            masterKey: masterKey.trim(),
+            newPassword,
+            confirmPassword: confirmNewPassword,
+          }),
+        }
+      );
+      setForgotMode(false);
+      setMasterKey('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPassword('');
+      setSuccessMsg(
+        res.message || 'Password updated successfully. Sign in with your new password.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reset password.');
+    } finally {
+      setResetLoading(false);
+    }
+  };
+
+  const primaryBtnClass = isCafeSac
+    ? 'bg-[#0F2C5C] hover:bg-[#1E3A8A]'
+    : 'bg-[#0B4F28] hover:bg-[#135D33]';
+  const focusRingClass = isCafeSac ? 'focus:ring-[#0F2C5C]' : 'focus:ring-[#0B4F28]';
+
   return (
     <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] flex flex-col justify-center py-8 px-4">
       <div className="max-w-md w-full mx-auto">
         <button
           type="button"
-          onClick={onBack}
+          onClick={() => {
+            if (isCafeSac && forgotMode) {
+              setForgotMode(false);
+              setError('');
+            } else {
+              onBack();
+            }
+          }}
           className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0B4F28] mb-6 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to Welcome
+          {isCafeSac && forgotMode ? 'Back to Cyber Cafe Admin Login' : 'Back to Admin Panels'}
         </button>
 
-        <motion.div
-          initial={{ opacity: 0, y: 18, scale: 0.97 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ type: 'spring', stiffness: 340, damping: 28 }}
-          className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-sm"
-        >
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-sm">
           <div className="text-center mb-5">
-            <div className="w-16 h-16 rounded-2xl bg-[#0B4F28] border-2 border-amber-400 text-amber-300 flex items-center justify-center mx-auto mb-3 shadow-sm">
-              <ShieldCheck className="w-8 h-8" />
-            </div>
-            <h1 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
-              Administrator Portal
-            </h1>
-            <p className="text-xs font-semibold text-[#135D33] dark:text-emerald-400 mt-1">
-              {settings.libraryName} · Operations Desk
-            </p>
-          </div>
-
-          <div className="p-3.5 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-900 dark:text-amber-200 mb-5">
-            Authorized Personnel Only: Enter your 10-digit registered administrator mobile and security password to access the desk.
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Administrator Mobile / ID
-              </label>
-              <div className="relative flex items-center">
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3.5" />
-                <span className="absolute left-10 text-sm font-semibold text-slate-500">+91</span>
-                <input
-                  type="tel"
-                  required
-                  maxLength={10}
-                  value={mobile}
-                  onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                  placeholder="Enter 10-digit admin mobile"
-                  className="w-full pl-18 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
-                />
+            {isCafeSac ? (
+              <div className="flex items-center justify-center -space-x-2 mb-3">
+                <div className="w-14 h-14 rounded-2xl bg-white border border-blue-200 p-1 shadow-sm overflow-hidden z-10">
+                  <img
+                    src={CYBER_CAFE_LOGO_URL}
+                    alt="Diya's Cyber Cafe"
+                    className="w-full h-full object-contain rounded-xl"
+                  />
+                </div>
+                <div className="w-14 h-14 rounded-full bg-white border border-amber-300 p-1 shadow-sm overflow-hidden">
+                  <img
+                    src={SAMRAT_CLUB_LOGO_URL}
+                    alt="Samrat Ashok Club"
+                    className="w-full h-full object-contain rounded-full"
+                  />
+                </div>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Admin Security Password
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter admin password"
-                  className="w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((s) => !s)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  aria-label="Toggle password"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
-                {error}
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-[#0B4F28] border-2 border-amber-400 text-amber-300 flex items-center justify-center mx-auto mb-3 shadow-sm">
+                <ShieldCheck className="w-8 h-8" />
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full py-3.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+            <h1 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
+              {isCafeSac
+                ? forgotMode
+                  ? 'Reset Panel Password'
+                  : 'Cyber Cafe & SAC Admin'
+                : 'Digital Library Admin'}
+            </h1>
+            <p
+              className={`text-xs font-semibold mt-1 ${
+                isCafeSac
+                  ? 'text-[#0F2C5C] dark:text-blue-400'
+                  : 'text-[#135D33] dark:text-emerald-400'
+              }`}
             >
-              <ShieldCheck className="w-4 h-4" />
-              {loading ? 'Verifying...' : 'Secure Admin Login'}
-            </button>
-          </form>
-
-          <div className="mt-5 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <div className="flex items-center gap-2 min-w-0">
-              <MonitorSmartphone className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
-              <span className="font-mono-num truncate">Default: 9161417198 / Vision@2026</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setMobile('9161417198');
-                setPassword('Vision@2026');
-              }}
-              className="font-semibold text-[#0B4F28] dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
-            >
-              Fill
-            </button>
+              {isCafeSac
+                ? "Diya's Cyber Cafe & Samrat Ashok Club · Operations"
+                : `${settings.libraryName} · Operations Desk`}
+            </p>
           </div>
-        </motion.div>
+
+          {isCafeSac && forgotMode ? (
+            <>
+              <div className="p-3.5 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 text-xs text-blue-900 dark:text-blue-200 mb-5">
+                Enter your Administrator Master Key and choose a new password for the Cyber Cafe &amp; Samrat Ashok Club Admin Panel.
+              </div>
+
+              <form onSubmit={handleResetPassword} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Administrator Master Key
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showMasterKey ? 'text' : 'password'}
+                      required
+                      autoComplete="off"
+                      value={masterKey}
+                      onChange={(e) => setMasterKey(e.target.value)}
+                      placeholder="Enter Master Key"
+                      className={`w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowMasterKey((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Toggle master key"
+                    >
+                      {showMasterKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    New Panel Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Enter new password (min 6 chars)"
+                      className={`w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Toggle new password"
+                    >
+                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className={`w-full pl-10 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={resetLoading}
+                  className={`w-full py-3.5 rounded-xl ${primaryBtnClass} text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60`}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  {resetLoading ? 'Updating Password...' : 'Reset Panel Password'}
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <div
+                className={`p-3.5 rounded-2xl border text-xs mb-5 ${
+                  isCafeSac
+                    ? 'bg-blue-50/80 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900/60 text-blue-900 dark:text-blue-200'
+                    : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60 text-amber-900 dark:text-amber-200'
+                }`}
+              >
+                Authorized Personnel Only: Enter your 10-digit registered{' '}
+                {isCafeSac ? 'Cyber Cafe & Samrat Ashok Club' : 'Digital Library'} administrator
+                mobile and password.
+              </div>
+
+              {successMsg && (
+                <div className="mb-4 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs font-medium text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{successMsg}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Administrator Mobile / ID
+                  </label>
+                  <div className="relative flex items-center">
+                    <Phone className="w-4 h-4 text-slate-400 absolute left-3.5" />
+                    <span className="absolute left-10 text-sm font-semibold text-slate-500">+91</span>
+                    <input
+                      type="tel"
+                      required
+                      maxLength={10}
+                      value={mobile}
+                      onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                      placeholder="Enter 10-digit admin mobile"
+                      className={`w-full pl-18 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Admin Security Password
+                    </label>
+                    {isCafeSac && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setSuccessMsg('');
+                          setForgotMode(true);
+                        }}
+                        className="text-xs font-semibold text-[#0F2C5C] dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Forgot Password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter admin password"
+                      className={`w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Toggle password"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className={`w-full py-3.5 rounded-xl ${primaryBtnClass} text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60`}
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  {loading
+                    ? 'Verifying...'
+                    : isCafeSac
+                    ? 'Login to Cyber Cafe & SAC Admin'
+                    : 'Login to Library Admin'}
+                </button>
+              </form>
+
+              {!isCafeSac && (
+                <div className="mt-5 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <MonitorSmartphone className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
+                    <span className="font-mono-num truncate">Default: 9161417198 / Vision@2026</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobile('9161417198');
+                      setPassword('Vision@2026');
+                    }}
+                    className="font-semibold text-[#0B4F28] dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Fill
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

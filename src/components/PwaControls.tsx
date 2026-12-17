@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronRight, Download, Share, Smartphone, WifiOff, X } from 'lucide-react';
-import { DEFAULT_LIBRARY_LOGO_URL } from './BrandLogo';
+import { useBackStep } from '../lib/backNavigation';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -72,6 +72,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [guideOpen, setGuideOpen] = useState(false);
 
+  useBackStep(guideOpen, () => setGuideOpen(false), 40, 'pwa-guide-modal');
+
   if (isInstalled) {
     return null;
   }
@@ -84,7 +86,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     setGuideOpen(true);
   };
 
-  const logoSrc = customLogoUrl || DEFAULT_LIBRARY_LOGO_URL;
+  const appIconSrc = '/assets/aistudio/1797234635478_c00d2e6e.png';
+  void customLogoUrl;
 
   const modal = guideOpen ? (
     <div
@@ -98,16 +101,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <div className="flex items-start justify-between gap-3 mb-4">
           <div className="flex items-center gap-3">
             <img
-              src={logoSrc}
-              alt="Diya's Library"
-              className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-200 p-0.5"
+              src={appIconSrc}
+              alt="DIYA'S GROUP"
+              className="w-12 h-12 rounded-xl object-contain p-0.5 bg-white border border-slate-200"
             />
             <div>
               <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
                 Add to Home Screen
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Diya&apos;s Library App
+                DIYA&apos;S GROUP App
               </p>
             </div>
           </div>
@@ -170,7 +173,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 3
               </span>
               <span>
-                Confirm to pin <strong>Diya&apos;s Library</strong> icon directly to your home screen.
+                Confirm to pin <strong>DIYA&apos;S GROUP</strong> icon directly to your home screen.
               </span>
             </li>
           </ol>
@@ -217,13 +220,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <div className="mt-6 rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 flex items-center justify-between gap-4 shadow-xs">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={logoSrc}
-              alt="App Icon"
-              className="w-11 h-11 rounded-xl object-contain bg-white border border-[#C7E0CF] p-0.5 shrink-0"
+              src={appIconSrc}
+              alt="DIYA'S GROUP App Icon"
+              className="w-11 h-11 rounded-xl object-contain p-0.5 bg-white border border-slate-300 dark:border-slate-700 shrink-0"
             />
             <div className="min-w-0">
               <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                Install Diya&apos;s Library App
+                Install DIYA&apos;S GROUP App
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 Add this logo directly to your phone&apos;s home screen

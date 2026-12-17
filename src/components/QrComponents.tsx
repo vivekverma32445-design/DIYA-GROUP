@@ -15,6 +15,7 @@ import {
   SwitchCamera,
   X,
 } from 'lucide-react';
+import { useBackStep } from '../lib/backNavigation';
 
 interface QrCodeDisplayProps {
   value: string;
@@ -36,6 +37,8 @@ export const QrCodeDisplay: React.FC<QrCodeDisplayProps> = ({
   const [dataUrl, setDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+
+  useBackStep(fullscreen, () => setFullscreen(false), 45, 'qr-fullscreen-modal');
 
   useEffect(() => {
     let active = true;
@@ -491,6 +494,16 @@ export const QrCameraScannerModal: React.FC<QrCameraScannerModalProps> = ({
       stopCamera();
     };
   }, [isOpen, facingMode, startCamera, stopCamera]);
+
+  useBackStep(
+    isOpen,
+    () => {
+      stopCamera();
+      onClose();
+    },
+    40,
+    'qr-scanner-modal'
+  );
 
   const toggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];

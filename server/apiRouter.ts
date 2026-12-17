@@ -1,0 +1,3585 @@
+import type {
+  AdminPanelScope,
+  AdminStats,
+  Announcement,
+  CompetitionCategory,
+  CompetitionRegistration,
+  CompetitionStaffRegistration,
+  Complaint,
+  ComplaintCategory,
+  CyberCafeInquiry,
+  CyberCafeSettings,
+  Gender,
+  LibrarySettings,
+  PaymentRecord,
+  PublicUser,
+  RegistrationRequest,
+  SeatLock,
+  Shift,
+  ShiftId,
+} from '../src/types.ts';
+import {
+  addMonthsIsoDate,
+  calculateShiftFee,
+  checkCompetitionStudentScheduleOpen,
+  cleanOptionalText,
+  computeSeatMap,
+  createDefaultCafeAdminUser,
+  defaultCyberCafeSettings,
+  deriveCompetitionCategory,
+  enrichPayment,
+  formatSeatCode,
+  generateSerialCompetitionRollNumber,
+  getIstDate,
+  getIstMonthKey,
+  isAdminReservedSeat,
+  isBoysPublicSeat,
+  isGirlsPublicSeat,
+  isSeatAllowedForGender,
+  isSeatAvailableForBooking,
+  isStrongPassword,
+  isValidUploadOrUrl,
+  normalizePlanDuration,
+  pruneExpiredAnnouncements,
+  refreshExpiredMemberships,
+  sanitizeForDeviceReceipt,
+  sanitizeMobile,
+  toPublicUser,
+} from './dbHelpers.ts';
+import type {
+  DatabaseState,
+  RuntimeEnv,
+  SessionRecord,
+  StorageBackend,
+  StoredPasswordRequest,
+  StoredUser,
+} from './dbTypes.ts';
+import {
+  hashPassword,
+  needsPasswordRehash,
+  randomHex,
+  timingSafeEqualStrings,
+  verifyPassword,
+} from './webCrypto.ts';
+
+const PUBLIC_UPLOAD_PREFIXES = new Set([
+  'comp-photo',
+  'comp-sign',
+  'comp-pay',
+  'comp-idcard',
+  'comp-result',
+  'staff-photo',
+  'staff-sign',
+]);
+
+function jsonResponse(data: unknown, status: number = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+async function readJsonBody<T = Record<string, unknown>>(req: Request): Promise<T> {
+  try {
+    const text = await req.text();
+    if (!text) return {} as T;
+    return JSON.parse(text) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
+function getCloudinaryConfig(env: RuntimeEnv): { cloudName: string; uploadPreset: string } | null {
+  const cloudName = (env.CLOUDINARY_CLOUD_NAME || '').trim();
+  const uploadPreset = (env.CLOUDINARY_UPLOAD_PRESET || '').trim();
+  if (!cloudName || !uploadPreset || !/^[a-zA-Z0-9_-]+$/.test(cloudName)) {
+    return null;
+  }
+  return { cloudName, uploadPreset };
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function getTokenFromReq(req: Request): string | null {
+  const header = req.headers.get('authorization') || req.headers.get('Authorization');
+  if (header && header.startsWith('Bearer ')) {
+    return header.slice(7).trim();
+  }
+  return null;
+}
+
+interface AuthContext {
+  user: StoredUser;
+  token: string;
+  session: SessionRecord;
+}
+
+async function authenticateRequest(
+  req: Request,
+  backend: StorageBackend
+): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
+  const db = await backend.getState();
+  const token = getTokenFromReq(req);
+  if (!token) {
+    return { db, errorResponse: jsonResponse({ error: 'Authentication required.' }, 401) };
+  }
+  const session = db.sessions.find((s) => s.token === token);
+  if (!session) {
+    return {
+      db,
+      errorResponse: jsonResponse({ error: 'Session expired. Please sign in again.' }, 401),
+    };
+  }
+  const user = db.users.find((u) => u.id === session.userId);
+  if (!user) {
+    return { db, errorResponse: jsonResponse({ error: 'Account not found.' }, 401) };
+  }
+  if (refreshExpiredMemberships(db)) {
+    await backend.persistBackgroundUpdates?.(db);
+  }
+  return { db, auth: { user, token, session } };
+}
+
+function resolveAdminPanelScope(auth: AuthContext): AdminPanelScope {
+  return auth.session.adminPanel || auth.user.adminPanel || 'library';
+}
+
+async function requireAdmin(
+  req: Request,
+  backend: StorageBackend
+): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
+  const res = await authenticateRequest(req, backend);
+  if (res.errorResponse) return res;
+  if (res.auth!.user.role !== 'admin') {
+    return {
+      db: res.db,
+      errorResponse: jsonResponse({ error: 'Administrator access required.' }, 403),
+    };
+  }
+  return res;
+}
+
+async function requireLibraryAdmin(
+  req: Request,
+  backend: StorageBackend
+): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
+  const res = await requireAdmin(req, backend);
+  if (res.errorResponse) return res;
+  if (resolveAdminPanelScope(res.auth!) !== 'library') {
+    return {
+      db: res.db,
+      errorResponse: jsonResponse({ error: 'Digital Library Administrator access required.' }, 403),
+    };
+  }
+  return res;
+}
+
+async function requireCafeSacAdmin(
+  req: Request,
+  backend: StorageBackend
+): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
+  const res = await requireAdmin(req, backend);
+  if (res.errorResponse) return res;
+  if (resolveAdminPanelScope(res.auth!) !== 'cyber-sac') {
+    return {
+      db: res.db,
+      errorResponse: jsonResponse(
+        { error: 'Cyber Cafe & Samrat Ashok Club Administrator access required.' },
+        403
+      ),
+    };
+  }
+  return res;
+}
+
+function verifyStaffPortalAccessToken(req: Request, db: DatabaseState): boolean {
+  const token = String(req.headers.get('x-staff-access-token') || '').trim();
+  if (!token || token.length < 32) return false;
+  const sessions = db.staffPortalSessions || [];
+  const nowMs = Date.now();
+  return sessions.some((s) => {
+    if (s.token !== token) return false;
+    const expMs = Date.parse(s.expiresAt);
+    return Number.isFinite(expMs) && expMs > nowMs;
+  });
+}
+
+async function handleImageUpload(
+  req: Request,
+  backend: StorageBackend,
+  env: RuntimeEnv,
+  allowedPrefixes?: Set<string>
+): Promise<Response> {
+  try {
+    const body = await readJsonBody<{ dataUrl?: string; prefix?: string }>(req);
+    const { dataUrl, prefix } = body;
+    if (!dataUrl || typeof dataUrl !== 'string') {
+      return jsonResponse({ error: 'No file data provided.' }, 400);
+    }
+    const imgMatch = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,(.+)$/i);
+    const pdfMatch = !imgMatch
+      ? dataUrl.match(/^data:application\/(pdf);base64,(.+)$/i)
+      : null;
+    if (!imgMatch && !pdfMatch) {
+      return jsonResponse(
+        { error: 'Invalid file format. Please upload PNG, JPG, WEBP, or PDF.' },
+        400
+      );
+    }
+    const extRaw = (imgMatch ? imgMatch[1] : 'pdf').toLowerCase();
+    const ext = extRaw === 'jpeg' ? 'jpg' : extRaw === 'svg+xml' ? 'svg' : extRaw;
+    const base64Body = imgMatch ? imgMatch[2] : pdfMatch![2];
+    const bytes = base64ToBytes(base64Body);
+    const maxBytes = ext === 'pdf' ? 10 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (bytes.byteLength > maxBytes) {
+      return jsonResponse(
+        { error: `File size exceeds ${ext === 'pdf' ? '10' : '5'} MB limit.` },
+        400
+      );
+    }
+    const safePrefix = String(prefix || 'img').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'img';
+    if (allowedPrefixes && !allowedPrefixes.has(safePrefix)) {
+      return jsonResponse({ error: 'Invalid upload category.' }, 400);
+    }
+
+    const cloudCfg = getCloudinaryConfig(env);
+    const useCloudinary =
+      Boolean(cloudCfg) && (ext !== 'pdf' || !backend.saveLocalUpload);
+
+    if (cloudCfg && useCloudinary) {
+      const form = new FormData();
+      form.append('file', dataUrl);
+      form.append('upload_preset', cloudCfg.uploadPreset);
+      form.append('folder', `diyas-library/${safePrefix}`);
+
+      const resourceType = ext === 'pdf' ? 'auto' : 'image';
+      const cloudRes = await fetch(
+        `https://api.cloudinary.com/v1_1/${cloudCfg.cloudName}/${resourceType}/upload`,
+        {
+          method: 'POST',
+          body: form,
+        }
+      );
+      const cloudJson = (await cloudRes.json().catch(() => ({}))) as {
+        secure_url?: string;
+        error?: { message?: string };
+      };
+      if (!cloudRes.ok || !cloudJson.secure_url) {
+        throw new Error(cloudJson.error?.message || 'Cloudinary upload failed.');
+      }
+      return jsonResponse({ url: cloudJson.secure_url, provider: 'cloudinary' });
+    }
+
+    if (backend.saveLocalUpload) {
+      const url = await backend.saveLocalUpload(bytes, ext, safePrefix);
+      return jsonResponse({ url, provider: 'local' });
+    }
+
+    return jsonResponse(
+      {
+        error:
+          'Cloudinary upload preset is missing. Configure CLOUDINARY_CLOUD_NAME and CLOUDINARY_UPLOAD_PRESET.',
+      },
+      500
+    );
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : 'Upload failed.' }, 500);
+  }
+}
+
+function matchPath(pathname: string, pattern: string): Record<string, string> | null {
+  const pathParts = pathname.split('/').filter(Boolean);
+  const patternParts = pattern.split('/').filter(Boolean);
+  if (pathParts.length !== patternParts.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < patternParts.length; i++) {
+    const pp = patternParts[i];
+    const actual = pathParts[i];
+    if (pp.startsWith(':')) {
+      params[pp.slice(1)] = decodeURIComponent(actual);
+    } else if (pp !== actual) {
+      return null;
+    }
+  }
+  return params;
+}
+
+export async function handleApiRequest(
+  req: Request,
+  backend: StorageBackend,
+  env: RuntimeEnv
+): Promise<Response> {
+  const url = new URL(req.url);
+  const pathname = url.pathname;
+  const method = req.method.toUpperCase();
+
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204 });
+  }
+
+  // Health
+  if (method === 'GET' && pathname === '/api/health') {
+    return jsonResponse({
+      ok: true,
+      runtime: backend.runtimeName,
+      storage: backend.storageType,
+      status: backend.statusNote,
+      cloudinary: Boolean(getCloudinaryConfig(env)),
+    });
+  }
+
+  // Lightweight Sync Version Poll
+  if (method === 'GET' && pathname === '/api/sync-version') {
+    const version = await backend.getSyncVersion();
+    return jsonResponse({ version });
+  }
+
+  // Public Library & Group Config
+  if (method === 'GET' && pathname === '/api/public/config') {
+    const db = await backend.getState();
+    if (pruneExpiredAnnouncements(db)) {
+      await backend.persistBackgroundUpdates?.(db);
+    }
+    const { wifiPassword: _wp, ...safeSettings } = db.settings;
+    return jsonResponse({
+      settings: {
+        ...safeSettings,
+        wifiPassword: '',
+      },
+      cafeSettings: db.cafeSettings || defaultCyberCafeSettings(),
+      shifts: db.shifts,
+      announcements: db.announcements,
+    });
+  }
+
+  // Public Seat Availability (no PII)
+  if (method === 'GET' && pathname === '/api/seats') {
+    const db = await backend.getState();
+    const shiftId = (url.searchParams.get('shiftId') as ShiftId) || 'shift_1';
+    const validShift = db.shifts.find((s) => s.id === shiftId);
+    if (!validShift) {
+      return jsonResponse({ error: 'Invalid shiftId' }, 400);
+    }
+    const seats = computeSeatMap(db, shiftId, false);
+    return jsonResponse({ shiftId, seats });
+  }
+
+  // Verify QR Payload (Registration QR)
+  if (method === 'POST' && pathname === '/api/public/verify-registration-qr') {
+    const db = await backend.getState();
+    const body = await readJsonBody<{ payload?: string }>(req);
+    const payload = String(body.payload || '').trim();
+    const expected = db.settings.registrationQrPayload;
+    if (payload === expected) {
+      return jsonResponse({ valid: true, payload });
+    }
+    return jsonResponse(
+      {
+        valid: false,
+        error:
+          "Invalid Library Registration QR Code. Please scan the official admission QR displayed at Diya's Digital Library desk.",
+      },
+      400
+    );
+  }
+
+  // Public Upload
+  if (method === 'POST' && pathname === '/api/public/upload') {
+    return handleImageUpload(req, backend, env, PUBLIC_UPLOAD_PREFIXES);
+  }
+
+  // Authenticated Upload
+  if (method === 'POST' && pathname === '/api/upload') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    return handleImageUpload(req, backend, env);
+  }
+
+  // Cyber Cafe Service Inquiry
+  if (method === 'POST' && pathname === '/api/cyber-cafe/inquiries') {
+    const body = await readJsonBody<{
+      customerName?: string;
+      mobile?: string;
+      serviceCategory?: string;
+      details?: string;
+    }>(req);
+    const customerName = String(body.customerName || '').trim();
+    const mobile = sanitizeMobile(body.mobile || '');
+    const serviceCategory = String(body.serviceCategory || '').trim();
+    const details = String(body.details || '').trim();
+
+    if (!customerName || customerName.length < 2) {
+      return jsonResponse({ error: 'Please enter your full name.' }, 400);
+    }
+    if (!/^\d{10}$/.test(mobile)) {
+      return jsonResponse({ error: 'Enter a valid 10-digit WhatsApp / Mobile number.' }, 400);
+    }
+    if (!serviceCategory) {
+      return jsonResponse({ error: 'Please select a service category.' }, 400);
+    }
+    if (!details || details.length < 4) {
+      return jsonResponse({ error: 'Please describe your service request briefly.' }, 400);
+    }
+
+    const inquiry = await backend.mutate((db) => {
+      if (!db.cafeInquiries) db.cafeInquiries = [];
+      const item: CyberCafeInquiry = {
+        id: `INQ-${Date.now()}-${randomHex(2).toUpperCase()}`,
+        customerName,
+        mobile,
+        serviceCategory,
+        details,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      };
+      db.cafeInquiries.unshift(item);
+      return item;
+    });
+
+    backend.onBroadcast?.('cafe_inquiry_created');
+    return jsonResponse({ inquiry }, 201);
+  }
+
+  // Samrat Ashok Club: Competition Student Registration
+  if (method === 'POST' && pathname === '/api/competition/registrations') {
+    try {
+      const currentDb = await backend.getState();
+      const cafeCfg = currentDb.cafeSettings || defaultCyberCafeSettings();
+      const openCheck = checkCompetitionStudentScheduleOpen(cafeCfg);
+      if (!openCheck.open) {
+        return jsonResponse(
+          {
+            error:
+              openCheck.reason ||
+              'Student competition registration is currently closed by Administration.',
+          },
+          403
+        );
+      }
+
+      const body = await readJsonBody<Partial<CompetitionRegistration>>(req);
+      const fullName = String(body.fullName || '').trim();
+      const fatherName = String(body.fatherName || '').trim();
+      const motherName = String(body.motherName || '').trim();
+      const dob = String(body.dob || '').trim();
+      const gender = body.gender as Gender;
+      const className = String(body.className || '').trim();
+      const category =
+        body.category && ['Primary', 'Junior', 'Senior', 'Open'].includes(String(body.category))
+          ? (body.category as CompetitionCategory)
+          : deriveCompetitionCategory(className);
+      const examMode =
+        body.examMode === 'English' ? 'English' : body.examMode === 'Hindi' ? 'Hindi' : undefined;
+      const schoolName = String(body.schoolName || '').trim();
+      const coachingName = String(body.coachingName || '').trim();
+      const address = String(body.address || '').trim();
+      const mobile = sanitizeMobile(body.mobile || '');
+      const email = String(body.email || '').trim().toLowerCase();
+      const photoUrl = String(body.photoUrl || '').trim();
+      const signatureUrl = String(body.signatureUrl || '').trim();
+      const schoolIdCardUrl = String(body.schoolIdCardUrl || '').trim();
+      const previousResultUrl = String(body.previousResultUrl || '').trim();
+      const termsAccepted = Boolean(body.termsAccepted);
+      const utr = String(body.utr || '').trim();
+      const paymentScreenshotUrl = String(body.paymentScreenshotUrl || '').trim();
+
+      if (!fullName || fullName.length < 2) {
+        return jsonResponse({ error: 'Candidate Full Name is required.' }, 400);
+      }
+      if (!fatherName || fatherName.length < 2) {
+        return jsonResponse({ error: "Father's Name is required." }, 400);
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+        return jsonResponse({ error: 'Please select a valid Date of Birth.' }, 400);
+      }
+      if (gender !== 'Male' && gender !== 'Female') {
+        return jsonResponse({ error: 'Please select Male or Female gender.' }, 400);
+      }
+      if (!className) {
+        return jsonResponse({ error: 'Please select your Class (3rd to 12th).' }, 400);
+      }
+      if (!examMode) {
+        return jsonResponse({ error: 'Please select Exam Mode (हिन्दी / English).' }, 400);
+      }
+      if (!schoolName) {
+        return jsonResponse({ error: 'School Name is required.' }, 400);
+      }
+      if (!address || address.length < 3) {
+        return jsonResponse({ error: 'Residential Address is required.' }, 400);
+      }
+      if (!/^\d{10}$/.test(mobile)) {
+        return jsonResponse({ error: 'Mobile Number must be 10 digits.' }, 400);
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse(
+          { error: 'Enter a valid Email address (or leave blank if unavailable).' },
+          400
+        );
+      }
+      if (!isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse({ error: 'Clear Passport Photograph is mandatory.' }, 400);
+      }
+      if (!isValidUploadOrUrl(schoolIdCardUrl)) {
+        return jsonResponse({ error: 'School ID Card upload is mandatory.' }, 400);
+      }
+      if (!isValidUploadOrUrl(previousResultUrl)) {
+        return jsonResponse(
+          { error: 'Previous Class Result / Current Class Fee Report upload is mandatory.' },
+          400
+        );
+      }
+      if (!termsAccepted) {
+        return jsonResponse(
+          { error: 'Please read & accept the Important Instructions / Terms & Conditions.' },
+          400
+        );
+      }
+
+      const feeRequired =
+        cafeCfg.competitionFeeEnabled && Number(cafeCfg.competitionFeeAmount || 0) > 0;
+      if (feeRequired) {
+        if (utr.length < 6) {
+          return jsonResponse(
+            { error: 'Valid UPI Transaction ID / UTR (min 6 characters) is required for Exam Fee.' },
+            400
+          );
+        }
+        if (!isValidUploadOrUrl(paymentScreenshotUrl)) {
+          return jsonResponse(
+            { error: 'Payment Screenshot is required for Exam Fee verification.' },
+            400
+          );
+        }
+      }
+
+      const receiptAccessToken = randomHex(16);
+      const examDateYear = /^\d{4}/.test(String(cafeCfg.competitionExamDate || ''))
+        ? String(cafeCfg.competitionExamDate).slice(0, 4)
+        : '';
+      const cfgYear = String(cafeCfg.competitionYear || '').replace(/\D/g, '');
+      const yearStr =
+        cfgYear && (cfgYear !== '2026' || !examDateYear)
+          ? cfgYear
+          : examDateYear || cfgYear || getIstDate().slice(0, 4);
+
+      const saved = await backend.mutate((db) => {
+        if (!db.competitionRegistrations) db.competitionRegistrations = [];
+        if (typeof db.competitionCounter !== 'number' || db.competitionCounter < 1001) {
+          db.competitionCounter = 1001;
+        }
+
+        let seq = db.competitionCounter++;
+        let registrationNo = `SAC${yearStr}-${seq}`;
+        while (db.competitionRegistrations.some((r) => r.registrationNo === registrationNo)) {
+          seq = db.competitionCounter++;
+          registrationNo = `SAC${yearStr}-${seq}`;
+        }
+
+        const rollNumber = generateSerialCompetitionRollNumber(
+          db.competitionRegistrations,
+          db.cafeSettings?.competitionRollStart || 1001
+        );
+        const nowIso = new Date().toISOString();
+        const item: CompetitionRegistration = {
+          id: `COMP-${Date.now()}-${randomHex(2).toUpperCase()}`,
+          registrationNo,
+          rollNumber,
+          fullName,
+          fatherName,
+          motherName: motherName || undefined,
+          dob,
+          gender,
+          category,
+          className,
+          examMode,
+          schoolName,
+          coachingName: coachingName || undefined,
+          address,
+          mobile,
+          email,
+          photoUrl,
+          signatureUrl: signatureUrl || undefined,
+          schoolIdCardUrl,
+          previousResultUrl,
+          termsAccepted: true,
+          receiptAccessToken,
+          feeAmount: feeRequired ? Number(cafeCfg.competitionFeeAmount) : 0,
+          paymentStatus: feeRequired ? 'PAID' : 'FREE',
+          utr: feeRequired ? utr : null,
+          paymentScreenshotUrl: feeRequired ? paymentScreenshotUrl : null,
+          admitCardSavedAt: nowIso,
+          admitCardReleased: false,
+          createdAt: nowIso,
+        };
+        db.competitionRegistrations.unshift(item);
+        return {
+          registration: item,
+          cafeSettings: db.cafeSettings || defaultCyberCafeSettings(),
+          settings: db.settings,
+        };
+      });
+
+      backend.onBroadcast?.('competition_registered');
+      const resetEpoch = saved.cafeSettings.competitionResetEpoch || '1';
+      const { wifiPassword: _wp, ...safeSettings } = saved.settings;
+      return jsonResponse(
+        {
+          registration: sanitizeForDeviceReceipt(saved.registration),
+          receiptAccessToken,
+          resetEpoch,
+          cafeSettings: saved.cafeSettings,
+          settings: { ...safeSettings, wifiPassword: '' },
+        },
+        201
+      );
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Competition registration failed.' },
+        500
+      );
+    }
+  }
+
+  // Device-Bound Private Form Receipt Lookup
+  if (method === 'POST' && pathname === '/api/competition/receipts/device') {
+    const db = await backend.getState();
+    const body = await readJsonBody<{
+      items?: Array<{ registrationNo?: string; receiptAccessToken?: string }>;
+    }>(req);
+    const resetEpoch = db.cafeSettings?.competitionResetEpoch || '1';
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (items.length === 0) {
+      return jsonResponse({ receipts: [], resetEpoch });
+    }
+    const registrations = db.competitionRegistrations || [];
+    const receipts: ReturnType<typeof sanitizeForDeviceReceipt>[] = [];
+    for (const entry of items.slice(0, 20)) {
+      const regNo = String(entry?.registrationNo || '').trim().toUpperCase();
+      const tok = String(entry?.receiptAccessToken || '').trim();
+      if (!regNo || !tok || tok.length < 16) continue;
+      const found = registrations.find(
+        (r) =>
+          r.registrationNo.toUpperCase() === regNo &&
+          typeof r.receiptAccessToken === 'string' &&
+          r.receiptAccessToken === tok
+      );
+      if (found) {
+        receipts.push(sanitizeForDeviceReceipt(found));
+      }
+    }
+    return jsonResponse({ receipts, resetEpoch });
+  }
+
+  // Admit Card Online Lookup Disabled
+  if (method === 'POST' && pathname === '/api/competition/admit-card/lookup') {
+    return jsonResponse(
+      {
+        error:
+          'Admit Cards are not downloaded online. Your Admit Card is saved in the Admin Panel and will be distributed at the Examination Center.',
+      },
+      403
+    );
+  }
+
+  // Staff Portal Access Gate Verification
+  if (method === 'POST' && pathname === '/api/competition/staff/access') {
+    try {
+      const body = await readJsonBody<{ accessId?: string; password?: string }>(req);
+      const accessIdInput = String(body.accessId || '').trim().toUpperCase();
+      const passwordInput = String(body.password || '').trim();
+      if (!accessIdInput || !passwordInput) {
+        return jsonResponse({ error: 'Please enter both Staff Access ID and Password.' }, 400);
+      }
+
+      const currentDb = await backend.getState();
+      const envId = (env.STAFF_PORTAL_ACCESS_ID || '').trim().toUpperCase();
+      const envPw = (env.STAFF_PORTAL_ACCESS_PASSWORD || '').trim();
+      const cfg = currentDb.staffPortalAccess || {
+        accessId: 'SAC-STAFF-2026',
+        passwordHash: '',
+        updatedAt: new Date().toISOString(),
+      };
+
+      let authorized = false;
+      let activeAccessId = cfg.accessId;
+      let upgradeHash: string | null = null;
+
+      if (envId && envPw) {
+        activeAccessId = envId;
+        authorized =
+          accessIdInput === envId && (await timingSafeEqualStrings(passwordInput, envPw));
+      } else {
+        authorized =
+          accessIdInput === cfg.accessId.toUpperCase() &&
+          (await verifyPassword(passwordInput, cfg.passwordHash));
+        if (authorized && needsPasswordRehash(cfg.passwordHash)) {
+          upgradeHash = await hashPassword(passwordInput);
+        }
+      }
+
+      if (!authorized) {
+        return jsonResponse(
+          {
+            error:
+              'Invalid Staff Access ID or Password. Only authorized competition staff can unlock this portal.',
+          },
+          401
+        );
+      }
+
+      const staffAccessToken = randomHex(32);
+      const createdAt = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString();
+
+      await backend.mutate((db) => {
+        if (upgradeHash && db.staffPortalAccess) {
+          db.staffPortalAccess.passwordHash = upgradeHash;
+        }
+        const nowMs = Date.now();
+        const activeSessions = (db.staffPortalSessions || []).filter((s) => {
+          const expMs = Date.parse(s.expiresAt);
+          return Number.isFinite(expMs) && expMs > nowMs;
+        });
+        activeSessions.push({
+          token: staffAccessToken,
+          accessId: activeAccessId,
+          createdAt,
+          expiresAt,
+        });
+        db.staffPortalSessions = activeSessions.slice(-40);
+      });
+
+      return jsonResponse({
+        staffAccessToken,
+        accessId: activeAccessId,
+        expiresAt,
+      });
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Verification failed.' },
+        500
+      );
+    }
+  }
+
+  // Staff Registration & ID Card Generation
+  if (method === 'POST' && pathname === '/api/competition/staff') {
+    try {
+      const currentDb = await backend.getState();
+      if (!verifyStaffPortalAccessToken(req, currentDb)) {
+        return jsonResponse(
+          {
+            error:
+              'Staff Portal authentication required. Please verify your unique Staff ID & Password.',
+          },
+          401
+        );
+      }
+
+      const cafeCfg = currentDb.cafeSettings || defaultCyberCafeSettings();
+      if (cafeCfg.competitionStaffFormOpen === false) {
+        return jsonResponse(
+          {
+            error:
+              cafeCfg.competitionStaffClosedNote ||
+              'Staff registration & ID card generation is currently closed by Administration.',
+          },
+          403
+        );
+      }
+
+      const body = await readJsonBody<Partial<CompetitionStaffRegistration>>(req);
+      const fullName = String(body.fullName || '').trim();
+      const bloodGroup = String(body.bloodGroup || '').trim();
+      const role = String(body.role || '').trim();
+      const address = String(body.address || '').trim();
+      const photoUrl = String(body.photoUrl || '').trim();
+      const guardianName = String(body.guardianName || '').trim();
+      const assignedDuty = String(body.assignedDuty || '').trim();
+      const mobile = sanitizeMobile(body.mobile || '');
+      const email = String(body.email || '').trim().toLowerCase();
+
+      if (!fullName || fullName.length < 2) {
+        return jsonResponse({ error: 'सदस्य का नाम (Member Name) is required.' }, 400);
+      }
+      if (!bloodGroup) {
+        return jsonResponse({ error: 'ब्लड ग्रुप (Blood Group) is required.' }, 400);
+      }
+      if (!role) {
+        return jsonResponse({ error: 'पद (Designation) is required.' }, 400);
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return jsonResponse({ error: 'Enter a valid Email address (or leave blank).' }, 400);
+      }
+      if (!address || address.length < 2) {
+        return jsonResponse({ error: 'पता (Address) is required.' }, 400);
+      }
+      if (!isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse(
+          { error: 'पासपोर्ट साइज फोटो (Passport Photo) is required for ID Card.' },
+          400
+        );
+      }
+
+      const currentYear = getIstDate().slice(0, 4);
+      const staff = await backend.mutate((db) => {
+        if (!db.competitionStaffRegistrations) db.competitionStaffRegistrations = [];
+        const yearPattern = new RegExp(`^SAC-${currentYear}-(\\d+)$`, 'i');
+        let maxSeq = 0;
+        for (const existing of db.competitionStaffRegistrations) {
+          const match = existing.staffId.match(yearPattern);
+          if (match) {
+            const num = Number(match[1]);
+            if (Number.isFinite(num) && num > maxSeq) maxSeq = num;
+          }
+        }
+        let seq = maxSeq + 1;
+        let staffId = `SAC-${currentYear}-${String(seq).padStart(3, '0')}`;
+        while (
+          db.competitionStaffRegistrations.some(
+            (s) => s.staffId.toUpperCase() === staffId.toUpperCase()
+          )
+        ) {
+          seq++;
+          staffId = `SAC-${currentYear}-${String(seq).padStart(3, '0')}`;
+        }
+
+        const item: CompetitionStaffRegistration = {
+          id: `STAFF-${Date.now()}-${randomHex(2).toUpperCase()}`,
+          staffId,
+          fullName,
+          bloodGroup,
+          guardianName,
+          role,
+          assignedDuty,
+          mobile: /^\d{10}$/.test(mobile) ? mobile : '',
+          email,
+          address,
+          photoUrl,
+          status: 'ACTIVE',
+          createdAt: new Date().toISOString(),
+        };
+        db.competitionStaffRegistrations.unshift(item);
+        return item;
+      });
+
+      backend.onBroadcast?.('competition_staff_registered');
+      return jsonResponse({ staff }, 201);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Staff registration failed.' },
+        500
+      );
+    }
+  }
+
+  // Staff ID Lookup
+  if (method === 'POST' && pathname === '/api/competition/staff/lookup') {
+    const db = await backend.getState();
+    if (!verifyStaffPortalAccessToken(req, db)) {
+      return jsonResponse(
+        {
+          error:
+            'Staff Portal authentication required. Please verify your unique Staff ID & Password.',
+        },
+        401
+      );
+    }
+    const body = await readJsonBody<{ query?: string }>(req);
+    const rawQuery = String(body.query || '').trim();
+    const queryUpper = rawQuery.toUpperCase();
+    const queryLower = rawQuery.toLowerCase();
+    if (!rawQuery) {
+      return jsonResponse(
+        { error: 'Enter Member ID (e.g., SAC-2026-001) or Member Name.' },
+        400
+      );
+    }
+    const digits = sanitizeMobile(rawQuery);
+    const list = db.competitionStaffRegistrations || [];
+    const found =
+      list.find((s) => s.staffId.toUpperCase() === queryUpper) ||
+      (digits.length === 10 ? list.find((s) => s.mobile === digits) : undefined) ||
+      list.find((s) => s.fullName.trim().toLowerCase() === queryLower) ||
+      (queryLower.length >= 3
+        ? list.find((s) => s.fullName.toLowerCase().includes(queryLower))
+        : undefined);
+
+    if (!found) {
+      return jsonResponse(
+        { error: 'No Membership ID Card found matching that Member ID or Name.' },
+        404
+      );
+    }
+    return jsonResponse({ staff: found });
+  }
+
+  // Auth: Admin Panel Status
+  if (method === 'GET' && pathname === '/api/auth/admin-panel-status') {
+    const panel = url.searchParams.get('panel') === 'cyber-sac' ? 'cyber-sac' : 'library';
+    return jsonResponse({
+      panel,
+      setupRequired: false,
+      envConfigured:
+        panel === 'cyber-sac' && Boolean((env.CAFE_ADMIN_PASSWORD || '').trim()),
+    });
+  }
+
+  // Auth: Forgot Password via Master Key (Cyber Cafe & SAC Admin)
+  if (method === 'POST' && pathname === '/api/auth/cafe-admin/forgot-password') {
+    if ((env.CAFE_ADMIN_PASSWORD || '').trim()) {
+      return jsonResponse(
+        {
+          error:
+            'Password reset via Master Key is disabled because CAFE_ADMIN_PASSWORD secret is configured.',
+        },
+        400
+      );
+    }
+
+    const body = await readJsonBody<{
+      masterKey?: string;
+      newPassword?: string;
+      confirmPassword?: string;
+    }>(req);
+    const masterKey = String(body.masterKey || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const confirmPassword = String(body.confirmPassword || '');
+    const expectedMasterKey = (env.CAFE_ADMIN_MASTER_KEY || 'MKEY_VISON2026').trim();
+
+    if (!masterKey || !(await timingSafeEqualStrings(masterKey, expectedMasterKey))) {
+      return jsonResponse(
+        { error: 'Invalid Master Key. Please enter the correct administrator Master Key.' },
+        401
+      );
+    }
+    if (newPassword.length < 6) {
+      return jsonResponse({ error: 'New password must be at least 6 characters.' }, 400);
+    }
+    if (newPassword !== confirmPassword) {
+      return jsonResponse({ error: 'New password and Confirm password do not match.' }, 400);
+    }
+
+    const hashed = await hashPassword(newPassword);
+    const defaultCafeAdmin = await createDefaultCafeAdminUser(env);
+    await backend.mutate((db) => {
+      let cafeAdmin = db.users.find(
+        (u) => u.role === 'admin' && u.adminPanel === 'cyber-sac'
+      );
+      if (!cafeAdmin) {
+        cafeAdmin = defaultCafeAdmin;
+        db.users.push(cafeAdmin);
+      }
+      cafeAdmin.passwordHash = hashed;
+      db.sessions = db.sessions.filter(
+        (s) => !(s.userId === cafeAdmin!.id || s.adminPanel === 'cyber-sac')
+      );
+    });
+
+    return jsonResponse({
+      ok: true,
+      message:
+        'Password changed successfully. Please sign in with your mobile number and new password.',
+    });
+  }
+
+  // Auth: Login
+  if (method === 'POST' && pathname === '/api/auth/login') {
+    const body = await readJsonBody<{
+      mobile?: string;
+      password?: string;
+      role?: 'student' | 'admin';
+      adminPanel?: AdminPanelScope;
+    }>(req);
+    const mobile = sanitizeMobile(body.mobile || '');
+    const password = String(body.password || '');
+    const expectedRole = body.role;
+    const expectedAdminPanel = body.adminPanel;
+
+    if (!/^\d{10}$/.test(mobile)) {
+      return jsonResponse({ error: 'Enter a valid 10-digit mobile number.' }, 400);
+    }
+    if (!password) {
+      return jsonResponse({ error: 'Password is required.' }, 400);
+    }
+
+    const result = await backend.mutate(async (db) => {
+      refreshExpiredMemberships(db);
+
+      if (expectedRole === 'admin' && expectedAdminPanel === 'cyber-sac') {
+        const envPass = (env.CAFE_ADMIN_PASSWORD || '').trim();
+        const envMobile = sanitizeMobile(env.CAFE_ADMIN_MOBILE || '');
+        let cafeAdmin = db.users.find(
+          (u) => u.role === 'admin' && u.adminPanel === 'cyber-sac'
+        );
+
+        if (envPass) {
+          const expectedMobile = /^\d{10}$/.test(envMobile)
+            ? envMobile
+            : cafeAdmin?.mobile || mobile;
+          if (mobile !== expectedMobile || !(await timingSafeEqualStrings(password, envPass))) {
+            return { error: 'Invalid mobile number or password.', status: 401 as const };
+          }
+          const hashed = await hashPassword(password);
+          if (!cafeAdmin) {
+            cafeAdmin = {
+              id: 'ADMIN-CAFE-01',
+              role: 'admin',
+              adminPanel: 'cyber-sac',
+              fullName: 'Cyber Cafe & SAC Administrator',
+              fatherName: "DIYA'S GROUP Desk",
+              gender: 'Male',
+              email: 'cafeadmin@diyasgroup.in',
+              mobile: expectedMobile,
+              passwordHash: hashed,
+              photoUrl: null,
+              aadhaarUrl: null,
+              membershipStatus: 'ACTIVE',
+              seatNumber: null,
+              shiftId: null,
+              planDuration: null,
+              membershipStartDate: getIstDate(),
+              membershipExpiryDate: null,
+              declineReason: null,
+              createdAt: new Date().toISOString(),
+            };
+            db.users.push(cafeAdmin);
+          } else {
+            if (cafeAdmin.mobile !== expectedMobile) cafeAdmin.mobile = expectedMobile;
+            if (needsPasswordRehash(cafeAdmin.passwordHash)) {
+              cafeAdmin.passwordHash = hashed;
+            }
+          }
+          const token = randomHex(32);
+          db.sessions.push({
+            token,
+            userId: cafeAdmin.id,
+            role: 'admin',
+            adminPanel: 'cyber-sac',
+            createdAt: new Date().toISOString(),
+          });
+          return { token, user: toPublicUser(cafeAdmin), status: 200 as const };
+        }
+
+        const matched = db.users.find(
+          (u) => u.role === 'admin' && u.adminPanel === 'cyber-sac' && u.mobile === mobile
+        );
+        if (!matched || !(await verifyPassword(password, matched.passwordHash))) {
+          return { error: 'Invalid mobile number or password.', status: 401 as const };
+        }
+        if (needsPasswordRehash(matched.passwordHash)) {
+          matched.passwordHash = await hashPassword(password);
+        }
+        const token = randomHex(32);
+        db.sessions.push({
+          token,
+          userId: matched.id,
+          role: 'admin',
+          adminPanel: 'cyber-sac',
+          createdAt: new Date().toISOString(),
+        });
+        return { token, user: toPublicUser(matched), status: 200 as const };
+      }
+
+      if (expectedRole === 'admin') {
+        const targetPanel: AdminPanelScope = expectedAdminPanel || 'library';
+        const user = db.users.find(
+          (u) =>
+            u.role === 'admin' &&
+            (u.adminPanel || 'library') === targetPanel &&
+            u.mobile === mobile
+        );
+        if (!user || !(await verifyPassword(password, user.passwordHash))) {
+          return { error: 'Invalid mobile number or password.', status: 401 as const };
+        }
+        if (needsPasswordRehash(user.passwordHash)) {
+          user.passwordHash = await hashPassword(password);
+        }
+        const token = randomHex(32);
+        db.sessions.push({
+          token,
+          userId: user.id,
+          role: 'admin',
+          adminPanel: targetPanel,
+          createdAt: new Date().toISOString(),
+        });
+        return { token, user: toPublicUser(user), status: 200 as const };
+      }
+
+      const user = db.users.find(
+        (u) => u.mobile === mobile && (!expectedRole || u.role === expectedRole)
+      );
+      if (!user || !(await verifyPassword(password, user.passwordHash))) {
+        return { error: 'Invalid mobile number or password.', status: 401 as const };
+      }
+      if (needsPasswordRehash(user.passwordHash)) {
+        user.passwordHash = await hashPassword(password);
+      }
+      const token = randomHex(32);
+      const resolvedPanel: AdminPanelScope | undefined =
+        user.role === 'admin' ? user.adminPanel || 'library' : undefined;
+      db.sessions.push({
+        token,
+        userId: user.id,
+        role: user.role,
+        adminPanel: resolvedPanel,
+        createdAt: new Date().toISOString(),
+      });
+      return { token, user: toPublicUser(user), status: 200 as const };
+    });
+
+    if ('error' in result) {
+      return jsonResponse({ error: result.error }, result.status);
+    }
+    return jsonResponse({ token: result.token, user: result.user });
+  }
+
+  // Auth: Student Pre-Registration
+  if (method === 'POST' && pathname === '/api/auth/register') {
+    const body = await readJsonBody<{
+      fullName?: string;
+      mobile?: string;
+      email?: string;
+      gender?: Gender;
+      password?: string;
+      confirmPassword?: string;
+    }>(req);
+    const fullName = String(body.fullName || '').trim();
+    const mobile = sanitizeMobile(body.mobile || '');
+    const email = String(body.email || '').trim().toLowerCase();
+    const gender = body.gender as Gender;
+    const password = String(body.password || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    if (!fullName || fullName.length < 2) {
+      return jsonResponse({ error: 'Please enter your full name.' }, 400);
+    }
+    if (!/^\d{10}$/.test(mobile)) {
+      return jsonResponse({ error: 'Enter a valid 10-digit mobile number.' }, 400);
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResponse({ error: 'Enter a valid Gmail / Email address.' }, 400);
+    }
+    if (gender !== 'Male' && gender !== 'Female') {
+      return jsonResponse({ error: 'Please choose Male or Female.' }, 400);
+    }
+    if (!isStrongPassword(password)) {
+      return jsonResponse(
+        {
+          error:
+            'Password must be at least 8 characters and include uppercase, lowercase, number, and special character.',
+        },
+        400
+      );
+    }
+    if (password !== confirmPassword) {
+      return jsonResponse({ error: 'Password and Confirm Password do not match.' }, 400);
+    }
+
+    const passwordHash = await hashPassword(password);
+    const out = await backend.mutate((db) => {
+      const existingMobile = db.users.find((u) => u.mobile === mobile);
+      if (existingMobile) {
+        return {
+          error: 'This mobile number is already registered. Please sign in instead.',
+          status: 409 as const,
+        };
+      }
+      const existingEmail = db.users.find(
+        (u) => u.role === 'student' && u.email.toLowerCase() === email
+      );
+      if (existingEmail) {
+        return {
+          error: 'This Gmail / Email is already registered. Please sign in instead.',
+          status: 409 as const,
+        };
+      }
+
+      let studentId = `VDL-2026-${Math.floor(1000 + Math.random() * 8999)}`;
+      while (db.users.some((u) => u.id === studentId)) {
+        studentId = `VDL-2026-${Math.floor(1000 + Math.random() * 8999)}`;
+      }
+
+      const student: StoredUser = {
+        id: studentId,
+        role: 'student',
+        fullName,
+        fatherName: '',
+        gender,
+        email,
+        mobile,
+        passwordHash,
+        photoUrl: null,
+        aadhaarUrl: null,
+        membershipStatus: 'NONE',
+        seatNumber: null,
+        shiftId: null,
+        planDuration: null,
+        membershipStartDate: null,
+        membershipExpiryDate: null,
+        declineReason: null,
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(student);
+
+      const token = randomHex(32);
+      db.sessions.push({
+        token,
+        userId: student.id,
+        role: 'student',
+        createdAt: new Date().toISOString(),
+      });
+
+      return {
+        status: 201 as const,
+        token,
+        user: toPublicUser(student),
+      };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+
+    backend.onBroadcast?.('student_registered');
+    return jsonResponse({ token: out.token, user: out.user }, 201);
+  }
+
+  // Auth: Logout
+  if (method === 'POST' && pathname === '/api/auth/logout') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const token = authRes.auth!.token;
+    await backend.mutate((db) => {
+      db.sessions = db.sessions.filter((s) => s.token !== token);
+    });
+    return jsonResponse({ ok: true });
+  }
+
+  // Auth: Current Session User + Portal Data
+  if (method === 'GET' && pathname === '/api/auth/me') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const db = authRes.db;
+    const isActiveStudent = user.role === 'student' && user.membershipStatus === 'ACTIVE';
+    const settings = {
+      ...db.settings,
+      wifiPassword: user.role === 'admin' || isActiveStudent ? db.settings.wifiPassword : '',
+    };
+    return jsonResponse({
+      user: toPublicUser(user),
+      settings,
+      shifts: db.shifts,
+    });
+  }
+
+  // Auth: Forgot Password Request (Student -> Admin approval)
+  if (method === 'POST' && pathname === '/api/auth/forgot-password') {
+    const body = await readJsonBody<{ mobile?: string; newPassword?: string }>(req);
+    const mobile = sanitizeMobile(body.mobile || '');
+    const newPassword = String(body.newPassword || '');
+    if (!/^\d{10}$/.test(mobile)) {
+      return jsonResponse({ error: 'Enter a valid 10-digit mobile number.' }, 400);
+    }
+    if (!isStrongPassword(newPassword)) {
+      return jsonResponse(
+        {
+          error:
+            'New password must be at least 8 characters with uppercase, lowercase, number, and special character.',
+        },
+        400
+      );
+    }
+
+    const newPasswordHash = await hashPassword(newPassword);
+    const out = await backend.mutate((db) => {
+      const user = db.users.find((u) => u.mobile === mobile && u.role === 'student');
+      if (!user) {
+        return { error: 'No student account found with this mobile number.', status: 404 as const };
+      }
+      const existingPending = db.passwordRequests.find(
+        (pr) => pr.studentId === user.id && pr.status === 'PENDING'
+      );
+      if (existingPending) {
+        return {
+          error: 'A password request is already pending Admin approval.',
+          status: 409 as const,
+        };
+      }
+      const pr: StoredPasswordRequest = {
+        id: `PWD-${Date.now()}`,
+        studentId: user.id,
+        studentName: user.fullName,
+        mobile: user.mobile,
+        type: 'RECOVERY',
+        newPasswordHash,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        reviewedAt: null,
+      };
+      db.passwordRequests.unshift(pr);
+      return { status: 200 as const, id: pr.id };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    backend.onBroadcast?.('password_request');
+    return jsonResponse({
+      ok: true,
+      message: 'Password reset request sent to Library Admin for approval.',
+    });
+  }
+
+  // Student QR Registration Submission
+  if (method === 'POST' && pathname === '/api/registrations') {
+    try {
+      const currentDb = await backend.getState();
+      const body = await readJsonBody<{
+        qrPayloadVerified?: string;
+        fullName?: string;
+        fatherName?: string;
+        gender?: Gender;
+        email?: string;
+        mobile?: string;
+        address?: string;
+        password?: string;
+        aadhaarUrl?: string;
+        aadhaarFrontUrl?: string;
+        aadhaarBackUrl?: string;
+        aadhaarNumber?: string;
+        photoUrl?: string;
+        shiftId?: ShiftId;
+        planDuration?: 1 | 2 | 3;
+        seatNumber?: number;
+        paymentMethod?: 'UPI' | 'CASH';
+        utr?: string | null;
+        paymentScreenshotUrl?: string | null;
+      }>(req);
+
+      const {
+        qrPayloadVerified,
+        fullName,
+        fatherName,
+        gender,
+        email,
+        mobile: rawMobile,
+        address,
+        password,
+        aadhaarUrl,
+        aadhaarFrontUrl,
+        aadhaarBackUrl,
+        aadhaarNumber,
+        photoUrl,
+        shiftId,
+        planDuration,
+        seatNumber,
+        paymentMethod,
+        utr,
+        paymentScreenshotUrl,
+      } = body;
+
+      if (String(qrPayloadVerified || '').trim() !== currentDb.settings.registrationQrPayload) {
+        return jsonResponse(
+          { error: 'Valid Library Registration QR scan is required before submitting.' },
+          403
+        );
+      }
+
+      const mobile = sanitizeMobile(rawMobile || '');
+      const cleanAddress = String(address || '').trim();
+      const resolvedFrontUrl = (aadhaarFrontUrl || aadhaarUrl || '').trim();
+      const resolvedBackUrl = (aadhaarBackUrl || '').trim();
+      const aadhaarDigits = String(aadhaarNumber || '').replace(/\D/g, '');
+
+      if (!fullName?.trim() || !fatherName?.trim()) {
+        return jsonResponse({ error: "Full Name and Father's Name are required." }, 400);
+      }
+      if (gender !== 'Male' && gender !== 'Female') {
+        return jsonResponse({ error: 'Please select Male or Female gender.' }, 400);
+      }
+      if (!email?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        return jsonResponse({ error: 'Enter a valid Email / Gmail address.' }, 400);
+      }
+      if (!/^\d{10}$/.test(mobile)) {
+        return jsonResponse({ error: 'Mobile number must be exactly 10 digits.' }, 400);
+      }
+      if (!cleanAddress || cleanAddress.length < 3) {
+        return jsonResponse({ error: 'Please enter your complete residential address.' }, 400);
+      }
+      if (
+        !resolvedFrontUrl ||
+        !resolvedBackUrl ||
+        !isValidUploadOrUrl(resolvedFrontUrl) ||
+        !isValidUploadOrUrl(resolvedBackUrl)
+      ) {
+        return jsonResponse({ error: 'Both Front and Back Aadhaar Card photos are required.' }, 400);
+      }
+      if (!/^\d{12}$|^\d{16}$/.test(aadhaarDigits)) {
+        return jsonResponse(
+          { error: 'Please enter a valid 12-digit Aadhaar (or 16-digit VID) number.' },
+          400
+        );
+      }
+      if (!photoUrl || !isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse({ error: 'Student profile photo is required.' }, 400);
+      }
+
+      const shift = currentDb.shifts.find((s) => s.id === shiftId);
+      if (!shift) {
+        return jsonResponse({ error: 'Invalid shift selected.' }, 400);
+      }
+      const duration = normalizePlanDuration(planDuration);
+      const feeAmount = calculateShiftFee(shift, duration);
+      const method: 'UPI' | 'CASH' = paymentMethod === 'UPI' ? 'UPI' : 'CASH';
+      const cleanUtr = utr ? String(utr).trim() : '';
+      const cleanScreenshot = paymentScreenshotUrl ? String(paymentScreenshotUrl).trim() : '';
+
+      if (method === 'UPI') {
+        if (cleanUtr.length < 6) {
+          return jsonResponse(
+            { error: 'Please enter a valid UPI Transaction ID / UTR (minimum 6 characters).' },
+            400
+          );
+        }
+        if (!cleanScreenshot || !isValidUploadOrUrl(cleanScreenshot)) {
+          return jsonResponse(
+            { error: 'Please upload your UPI payment screenshot before submitting.' },
+            400
+          );
+        }
+      }
+
+      const seatNum = Number(seatNumber);
+      if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > 80) {
+        return jsonResponse({ error: 'Please select a valid seat (S1–S80).' }, 400);
+      }
+      if (isAdminReservedSeat(seatNum)) {
+        return jsonResponse(
+          {
+            error: `Seat ${formatSeatCode(seatNum)} (S13–S22 & S37–S40) is reserved for offline Admin allotment only.`,
+          },
+          403
+        );
+      }
+      if (gender === 'Female' && !isGirlsPublicSeat(seatNum)) {
+        return jsonResponse(
+          { error: 'Female students can only select seats in Girls Section (S1–S12 or S23–S36).' },
+          400
+        );
+      }
+      if (gender === 'Male' && !isBoysPublicSeat(seatNum)) {
+        return jsonResponse(
+          { error: 'Male students can only select seats in Boys Section (S41–S80).' },
+          400
+        );
+      }
+
+      const authToken = getTokenFromReq(req);
+      const passwordHashIfValid = password && isStrongPassword(password)
+        ? await hashPassword(password)
+        : null;
+
+      const result = await backend.mutate((db) => {
+        const existingSession = authToken
+          ? db.sessions.find((s) => s.token === authToken)
+          : undefined;
+
+        let existingUser = db.users.find((u) => u.mobile === mobile && u.role === 'student');
+        if (!existingUser && existingSession) {
+          existingUser = db.users.find(
+            (u) => u.id === existingSession.userId && u.role === 'student'
+          );
+        }
+
+        const conflictMobile = db.users.find(
+          (u) => u.mobile === mobile && u.id !== existingUser?.id
+        );
+        if (conflictMobile) {
+          return {
+            error: 'This mobile number is already registered to another account.',
+            status: 409 as const,
+          };
+        }
+
+        if (!existingUser && (!password || !isStrongPassword(password))) {
+          return {
+            error:
+              'Please create a strong password (min 8 chars with uppercase, lowercase, number & special character).',
+            status: 400 as const,
+          };
+        }
+        if (existingUser && password && !isStrongPassword(password)) {
+          return {
+            error:
+              'New password must be at least 8 characters with uppercase, lowercase, number & special character.',
+            status: 400 as const,
+          };
+        }
+
+        const seatCheck = isSeatAvailableForBooking(db, shift.id, seatNum, existingUser?.id);
+        if (!seatCheck.available) {
+          return {
+            error: seatCheck.reason || 'Selected seat is no longer available.',
+            status: 409 as const,
+          };
+        }
+
+        const pendingDup = db.registrationRequests.find(
+          (r) => r.mobile === mobile && r.status === 'PENDING'
+        );
+        if (pendingDup) {
+          return {
+            error: 'You already have a pending registration awaiting Admin verification.',
+            status: 409 as const,
+          };
+        }
+
+        let student: StoredUser;
+        if (existingUser) {
+          existingUser.fullName = fullName.trim();
+          existingUser.fatherName = fatherName.trim();
+          existingUser.gender = gender;
+          existingUser.email = email.trim();
+          existingUser.mobile = mobile;
+          existingUser.address = cleanAddress;
+          existingUser.photoUrl = photoUrl;
+          existingUser.aadhaarUrl = resolvedFrontUrl;
+          existingUser.aadhaarFrontUrl = resolvedFrontUrl;
+          existingUser.aadhaarBackUrl = resolvedBackUrl;
+          existingUser.aadhaarNumber = aadhaarDigits;
+          existingUser.membershipStatus = 'PENDING';
+          existingUser.declineReason = null;
+          if (passwordHashIfValid) {
+            existingUser.passwordHash = passwordHashIfValid;
+          }
+          student = existingUser;
+        } else {
+          student = {
+            id: `VDL-2026-${Math.floor(1000 + Math.random() * 8999)}`,
+            role: 'student',
+            fullName: fullName.trim(),
+            fatherName: fatherName.trim(),
+            gender,
+            email: email.trim(),
+            mobile,
+            address: cleanAddress,
+            passwordHash: passwordHashIfValid!,
+            photoUrl,
+            aadhaarUrl: resolvedFrontUrl,
+            aadhaarFrontUrl: resolvedFrontUrl,
+            aadhaarBackUrl: resolvedBackUrl,
+            aadhaarNumber: aadhaarDigits,
+            membershipStatus: 'PENDING',
+            seatNumber: null,
+            shiftId: null,
+            planDuration: null,
+            membershipStartDate: null,
+            membershipExpiryDate: null,
+            declineReason: null,
+            createdAt: new Date().toISOString(),
+          };
+          db.users.push(student);
+        }
+
+        const regReq: RegistrationRequest = {
+          id: `REG-${Date.now()}`,
+          studentId: student.id,
+          fullName: student.fullName,
+          fatherName: student.fatherName,
+          gender: student.gender,
+          email: student.email,
+          mobile: student.mobile,
+          address: cleanAddress,
+          aadhaarUrl: resolvedFrontUrl,
+          aadhaarFrontUrl: resolvedFrontUrl,
+          aadhaarBackUrl: resolvedBackUrl,
+          aadhaarNumber: aadhaarDigits,
+          photoUrl,
+          shiftId: shift.id,
+          shiftName: shift.name,
+          planDuration: duration,
+          feeAmount,
+          seatNumber: seatNum,
+          paymentMethod: method,
+          utr: method === 'UPI' ? cleanUtr : null,
+          paymentScreenshotUrl: method === 'UPI' ? cleanScreenshot : null,
+          qrPayloadVerified: db.settings.registrationQrPayload,
+          status: 'PENDING',
+          declineReason: null,
+          createdAt: new Date().toISOString(),
+          reviewedAt: null,
+          reviewedBy: null,
+        };
+        db.registrationRequests.unshift(regReq);
+
+        let token = authToken;
+        if (!token || !existingSession) {
+          token = randomHex(32);
+          db.sessions.push({
+            token,
+            userId: student.id,
+            role: 'student',
+            createdAt: new Date().toISOString(),
+          });
+        }
+
+        return {
+          status: 201 as const,
+          registration: regReq,
+          user: toPublicUser(student),
+          token,
+        };
+      });
+
+      if ('error' in result) {
+        return jsonResponse({ error: result.error }, result.status);
+      }
+
+      backend.onBroadcast?.('registration_created');
+      return jsonResponse(
+        {
+          registration: result.registration,
+          user: result.user,
+          token: result.token,
+        },
+        201
+      );
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Registration submission failed.' },
+        500
+      );
+    }
+  }
+
+  // Student Dashboard
+  if (method === 'GET' && pathname === '/api/student/dashboard') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const db = authRes.db;
+    if (user.role !== 'student') {
+      return jsonResponse({ error: 'Student account required.' }, 403);
+    }
+    const expiredMembers = refreshExpiredMemberships(db);
+    const expiredNotices = pruneExpiredAnnouncements(db);
+    if (expiredMembers || expiredNotices) {
+      await backend.persistBackgroundUpdates?.(db);
+    }
+    const today = getIstDate();
+    const isActive = user.membershipStatus === 'ACTIVE';
+
+    const myPayments = db.payments.filter((p) => p.studentId === user.id);
+    const myComplaints = db.complaints.filter((c) => c.studentId === user.id);
+    const myRegistrations = db.registrationRequests.filter((r) => r.studentId === user.id);
+    const myPasswordRequests = db.passwordRequests
+      .filter((pr) => pr.studentId === user.id)
+      .map(({ newPasswordHash: _nph, ...rest }) => rest);
+
+    const settings = {
+      ...db.settings,
+      wifiPassword: isActive ? db.settings.wifiPassword : '',
+    };
+
+    return jsonResponse({
+      user: toPublicUser(user),
+      settings,
+      shifts: db.shifts,
+      today,
+      payments: myPayments.map((p) => enrichPayment(db, p)),
+      complaints: myComplaints,
+      registrations: myRegistrations,
+      passwordRequests: myPasswordRequests,
+      announcements: db.announcements,
+    });
+  }
+
+  // Student: Submit UPI Renewal
+  if (method === 'POST' && pathname === '/api/student/payments/upi') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const currentDb = authRes.db;
+    if (user.role !== 'student') {
+      return jsonResponse({ error: 'Student account required.' }, 403);
+    }
+    const body = await readJsonBody<{
+      shiftId?: ShiftId;
+      planDuration?: 1 | 2 | 3;
+      seatNumber?: number;
+      utr?: string;
+      screenshotUrl?: string;
+    }>(req);
+
+    const targetShiftId = body.shiftId || user.shiftId;
+    const targetSeat = Number(body.seatNumber || user.seatNumber);
+    const shift = currentDb.shifts.find((s) => s.id === targetShiftId);
+    if (!shift) {
+      return jsonResponse({ error: 'Select a valid shift.' }, 400);
+    }
+    const duration = normalizePlanDuration(body.planDuration);
+    if (!body.utr || body.utr.trim().length < 6) {
+      return jsonResponse(
+        { error: 'Enter a valid UPI Transaction ID / UTR (at least 6 characters).' },
+        400
+      );
+    }
+    if (!targetSeat || targetSeat < 1 || targetSeat > 80) {
+      return jsonResponse({ error: 'Valid seat number required.' }, 400);
+    }
+
+    const amount = calculateShiftFee(shift, duration);
+    const cleanUtr = body.utr.trim();
+    const screenshotUrl = body.screenshotUrl || null;
+
+    const out = await backend.mutate((db) => {
+      const seatCheck = isSeatAvailableForBooking(db, shift.id, targetSeat, user.id);
+      if (!seatCheck.available) {
+        return { error: seatCheck.reason || 'Seat unavailable.', status: 409 as const };
+      }
+      const receiptNo = `VDL-${db.receiptCounter++}`;
+      const payment: PaymentRecord = {
+        id: `PAY-${Date.now()}`,
+        receiptNo,
+        studentId: user.id,
+        studentName: user.fullName,
+        fatherName: user.fatherName,
+        mobile: user.mobile,
+        shiftId: shift.id,
+        shiftName: shift.name,
+        seatNumber: targetSeat,
+        planDuration: duration,
+        amount,
+        method: 'UPI',
+        utr: cleanUtr,
+        screenshotUrl,
+        status: 'PENDING',
+        declineReason: null,
+        purpose: 'RENEWAL',
+        validFrom: null,
+        validTo: null,
+        createdAt: new Date().toISOString(),
+        confirmedAt: null,
+      };
+      db.payments.unshift(payment);
+      return { status: 201 as const, payment: enrichPayment(db, payment) };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    backend.onBroadcast?.('upi_submitted');
+    return jsonResponse({ payment: out.payment }, 201);
+  }
+
+  // Student: Raise Complaint
+  if (method === 'POST' && pathname === '/api/student/complaints') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const body = await readJsonBody<{
+      category?: ComplaintCategory;
+      subject?: string;
+      description?: string;
+      photoUrl?: string | null;
+    }>(req);
+    if (!body.description?.trim()) {
+      return jsonResponse({ error: 'Please describe your issue.' }, 400);
+    }
+    const complaint = await backend.mutate((db) => {
+      const c: Complaint = {
+        id: `CMP-${Date.now()}`,
+        studentId: user.id,
+        studentName: user.fullName,
+        mobile: user.mobile,
+        seatNumber: user.seatNumber,
+        category: body.category || 'Wi-Fi',
+        subject: body.subject?.trim() || `${body.category || 'Facility'} Issue`,
+        description: body.description!.trim(),
+        photoUrl: body.photoUrl || null,
+        status: 'PENDING',
+        adminReply: null,
+        repliedAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      db.complaints.unshift(c);
+      return c;
+    });
+    backend.onBroadcast?.('complaint_created');
+    return jsonResponse({ complaint }, 201);
+  }
+
+  // Student: Update Profile Photo
+  if (method === 'PATCH' && pathname === '/api/student/profile/photo') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const body = await readJsonBody<{ photoUrl?: string }>(req);
+    const photoUrl = String(body.photoUrl || '');
+    if (!photoUrl) {
+      return jsonResponse({ error: 'Photo URL required.' }, 400);
+    }
+    const updated = await backend.mutate((db) => {
+      const target = db.users.find((u) => u.id === user.id);
+      if (target) target.photoUrl = photoUrl;
+      return target ? toPublicUser(target) : null;
+    });
+    return jsonResponse({ user: updated });
+  }
+
+  // Student: Request Password Change
+  if (method === 'POST' && pathname === '/api/student/password-change') {
+    const authRes = await authenticateRequest(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const user = authRes.auth!.user;
+    const body = await readJsonBody<{ currentPassword?: string; newPassword?: string }>(req);
+    if (!body.currentPassword || !(await verifyPassword(body.currentPassword, user.passwordHash))) {
+      return jsonResponse({ error: 'Current password is incorrect.' }, 400);
+    }
+    if (!body.newPassword || !isStrongPassword(body.newPassword)) {
+      return jsonResponse(
+        {
+          error:
+            'New password must be at least 8 characters and include uppercase, lowercase, number, and special character.',
+        },
+        400
+      );
+    }
+    const newPasswordHash = await hashPassword(body.newPassword);
+    const out = await backend.mutate((db) => {
+      const pending = db.passwordRequests.find(
+        (pr) => pr.studentId === user.id && pr.status === 'PENDING'
+      );
+      if (pending) {
+        return { error: 'You already have a pending password request.', status: 409 as const };
+      }
+      const pr: StoredPasswordRequest = {
+        id: `PWD-${Date.now()}`,
+        studentId: user.id,
+        studentName: user.fullName,
+        mobile: user.mobile,
+        type: 'CHANGE',
+        newPasswordHash,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+        reviewedAt: null,
+      };
+      db.passwordRequests.unshift(pr);
+      return { status: 201 as const, id: pr.id };
+    });
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    backend.onBroadcast?.('password_request');
+    return jsonResponse(
+      { ok: true, message: 'Password change request submitted to Admin for approval.' },
+      201
+    );
+  }
+
+  // --- ADMIN ROUTES (DIGITAL LIBRARY) ---
+  if (method === 'GET' && pathname === '/api/admin/overview') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const db = authRes.db;
+
+    const expiredMembers = refreshExpiredMemberships(db);
+    const expiredNotices = pruneExpiredAnnouncements(db);
+    if (expiredMembers || expiredNotices) {
+      await backend.persistBackgroundUpdates?.(db);
+    }
+
+    const today = getIstDate();
+    const thisMonth = getIstMonthKey();
+    const prevMonthDate = new Date();
+    prevMonthDate.setMonth(prevMonthDate.getMonth() - 1);
+    const prevMonth = getIstMonthKey(prevMonthDate);
+
+    const students = db.users.filter((u) => u.role === 'student');
+    const activeStudents = students.filter((s) => s.membershipStatus === 'ACTIVE');
+    const todayAttendance = db.attendance.filter((a) => a.date === today);
+    const uniquePresentToday = new Set(todayAttendance.map((a) => a.studentId)).size;
+    const insideNow = db.attendance.filter((a) => a.status === 'INSIDE').length;
+    const checkedOutToday = todayAttendance.filter((a) => a.status === 'COMPLETED').length;
+
+    const confirmedPayments = db.payments.filter((p) => p.status === 'CONFIRMED');
+    const totalRevenue = confirmedPayments.reduce((sum, p) => sum + p.amount, 0);
+    const todayCollection = confirmedPayments
+      .filter((p) => getIstDate(new Date(p.confirmedAt || p.createdAt)) === today)
+      .reduce((sum, p) => sum + p.amount, 0);
+    const thisMonthRevenue = confirmedPayments
+      .filter((p) => getIstMonthKey(new Date(p.confirmedAt || p.createdAt)) === thisMonth)
+      .reduce((sum, p) => sum + p.amount, 0);
+    const previousMonthRevenue = confirmedPayments
+      .filter((p) => getIstMonthKey(new Date(p.confirmedAt || p.createdAt)) === prevMonth)
+      .reduce((sum, p) => sum + p.amount, 0);
+    const cashRevenue = confirmedPayments
+      .filter((p) => p.method === 'CASH')
+      .reduce((sum, p) => sum + p.amount, 0);
+    const upiRevenue = confirmedPayments
+      .filter((p) => p.method === 'UPI')
+      .reduce((sum, p) => sum + p.amount, 0);
+
+    const shiftOccupancy = db.shifts.map((shift) => {
+      const seats = computeSeatMap(db, shift.id, true);
+      const bookedCount = seats.filter((s) => s.status === 'BOOKED').length;
+      return {
+        shiftId: shift.id,
+        code: shift.code,
+        name: shift.name,
+        bookedCount,
+        percentage: Math.round((bookedCount / 80) * 100),
+      };
+    });
+
+    const storageBytes = backend.getStorageBytes
+      ? backend.getStorageBytes(db)
+      : new TextEncoder().encode(JSON.stringify(db)).byteLength;
+
+    const stats: AdminStats = {
+      totalStudents: students.length,
+      activeStudents: activeStudents.length,
+      presentToday: uniquePresentToday,
+      insideNow,
+      checkedOutToday,
+      totalSeats: 80,
+      todayCollection,
+      totalRevenue,
+      thisMonthRevenue,
+      previousMonthRevenue,
+      cashRevenue,
+      upiRevenue,
+      pendingRegistrations: db.registrationRequests.filter((r) => r.status === 'PENDING').length,
+      pendingUpiVerifications: db.payments.filter(
+        (p) => p.method === 'UPI' && p.status === 'PENDING'
+      ).length,
+      pendingPasswordRequests: db.passwordRequests.filter((p) => p.status === 'PENDING').length,
+      pendingComplaints: db.complaints.filter((c) => c.status === 'PENDING').length,
+      storageBytes,
+      storageBackend: backend.storageType,
+      firebaseProjectId: backend.projectId,
+      shiftOccupancy,
+    };
+
+    return jsonResponse({
+      stats,
+      settings: db.settings,
+      cafeSettings: db.cafeSettings || defaultCyberCafeSettings(),
+      shifts: db.shifts,
+      students: students.map(toPublicUser),
+      registrationRequests: db.registrationRequests,
+      payments: db.payments.map((p) => enrichPayment(db, p)),
+      attendance: db.attendance,
+      complaints: db.complaints,
+      announcements: db.announcements,
+      passwordRequests: db.passwordRequests.map(({ newPasswordHash: _nph, ...rest }) => rest),
+      competitionRegistrations: db.competitionRegistrations || [],
+      competitionStaffRegistrations: db.competitionStaffRegistrations || [],
+      staffPortalAccessInfo: {
+        accessId:
+          (env.STAFF_PORTAL_ACCESS_ID || '').trim().toUpperCase() ||
+          db.staffPortalAccess?.accessId ||
+          'SAC-STAFF-2026',
+        updatedAt: db.staffPortalAccess?.updatedAt || null,
+      },
+      cafeInquiries: db.cafeInquiries || [],
+    });
+  }
+
+  // Admin: Detailed Seat Map
+  if (method === 'GET' && pathname === '/api/admin/seats') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const shiftId = (url.searchParams.get('shiftId') as ShiftId) || 'shift_1';
+    const seats = computeSeatMap(authRes.db, shiftId, true);
+    return jsonResponse({ shiftId, seats });
+  }
+
+  // Admin: Lock / Unlock Seat
+  if (method === 'POST' && pathname === '/api/admin/seats/toggle-lock') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<{
+      shiftId: ShiftId;
+      seatNumber: number;
+      locked: boolean;
+      reason?: string;
+    }>(req);
+    await backend.mutate((db) => {
+      const idx = db.seatLocks.findIndex(
+        (l) => l.shiftId === body.shiftId && l.seatNumber === body.seatNumber
+      );
+      if (body.locked) {
+        const entry: SeatLock = {
+          shiftId: body.shiftId,
+          seatNumber: body.seatNumber,
+          locked: true,
+          reason: body.reason || 'Maintenance / Reserved',
+          updatedAt: new Date().toISOString(),
+        };
+        if (idx >= 0) db.seatLocks[idx] = entry;
+        else db.seatLocks.push(entry);
+      } else if (idx >= 0) {
+        db.seatLocks.splice(idx, 1);
+      }
+    });
+    backend.onBroadcast?.('seat_lock_updated');
+    return jsonResponse({ ok: true });
+  }
+
+  // Admin: Vacate Seat
+  if (method === 'POST' && pathname === '/api/admin/seats/vacate') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<{ studentId: string }>(req);
+    await backend.mutate((db) => {
+      const st = db.users.find((u) => u.id === body.studentId && u.role === 'student');
+      if (st) {
+        st.seatNumber = null;
+        st.shiftId = null;
+        st.membershipStatus = 'EXPIRED';
+        db.attendance = db.attendance.filter((a) => a.studentId !== body.studentId);
+      }
+    });
+    backend.onBroadcast?.('seat_vacated');
+    return jsonResponse({ ok: true });
+  }
+
+  // Admin: Approve Registration Request
+  if (method === 'POST') {
+    const regApproveMatch = matchPath(pathname, '/api/admin/registrations/:id/approve');
+    if (regApproveMatch) {
+      try {
+        const authRes = await requireLibraryAdmin(req, backend);
+        if (authRes.errorResponse) return authRes.errorResponse;
+        const regId = regApproveMatch.id;
+        const adminId = authRes.auth!.user.id;
+
+        const out = await backend.mutate((db) => {
+          const reg = db.registrationRequests.find((r) => r.id === regId);
+          if (!reg) return { error: 'Registration request not found.', status: 404 as const };
+          if (reg.status !== 'PENDING') {
+            return { error: `Request was already ${reg.status.toLowerCase()}.`, status: 409 as const };
+          }
+          const student =
+            db.users.find((u) => u.id === reg.studentId && u.role === 'student') ||
+            db.users.find((u) => u.mobile === reg.mobile && u.role === 'student');
+          if (!student) return { error: 'Student record not found.', status: 404 as const };
+          if (reg.studentId !== student.id) reg.studentId = student.id;
+
+          const seatNum = Number(reg.seatNumber);
+          const duration = normalizePlanDuration(reg.planDuration);
+
+          const seatCheck = isSeatAvailableForBooking(db, reg.shiftId, seatNum, student.id);
+          if (!seatCheck.available) {
+            return { error: seatCheck.reason || 'Seat already taken!', status: 409 as const };
+          }
+
+          const startDate = getIstDate();
+          const expiryDate = addMonthsIsoDate(startDate, duration);
+
+          db.attendance = db.attendance.filter((a) => a.studentId !== student.id);
+
+          student.fullName = reg.fullName || student.fullName;
+          student.fatherName = reg.fatherName || student.fatherName;
+          student.gender = reg.gender || student.gender;
+          student.email = reg.email || student.email;
+          student.address = reg.address || student.address;
+          student.photoUrl = reg.photoUrl || student.photoUrl;
+          student.aadhaarUrl = reg.aadhaarFrontUrl || reg.aadhaarUrl || student.aadhaarUrl;
+          student.aadhaarFrontUrl =
+            reg.aadhaarFrontUrl || reg.aadhaarUrl || student.aadhaarFrontUrl;
+          student.aadhaarBackUrl = reg.aadhaarBackUrl || student.aadhaarBackUrl;
+          student.aadhaarNumber = reg.aadhaarNumber || student.aadhaarNumber;
+
+          student.membershipStatus = 'ACTIVE';
+          student.seatNumber = seatNum;
+          student.shiftId = reg.shiftId;
+          student.planDuration = duration;
+          student.membershipStartDate = startDate;
+          student.membershipExpiryDate = expiryDate;
+          student.declineReason = null;
+
+          reg.seatNumber = seatNum;
+          reg.planDuration = duration;
+          reg.status = 'APPROVED';
+          reg.declineReason = null;
+          reg.reviewedAt = new Date().toISOString();
+          reg.reviewedBy = adminId;
+
+          const receiptNo = `VDL-${db.receiptCounter++}`;
+          const regMethod: 'UPI' | 'CASH' = reg.paymentMethod === 'UPI' ? 'UPI' : 'CASH';
+          const payment: PaymentRecord = {
+            id: `PAY-${Date.now()}`,
+            receiptNo,
+            registrationId: reg.id,
+            studentId: student.id,
+            studentName: student.fullName,
+            fatherName: student.fatherName,
+            mobile: student.mobile,
+            shiftId: reg.shiftId,
+            shiftName: reg.shiftName,
+            seatNumber: seatNum,
+            planDuration: duration,
+            amount: reg.feeAmount,
+            method: regMethod,
+            utr: regMethod === 'UPI' ? reg.utr || 'QR-UPI-VERIFIED' : 'DESK-CASH-VERIFIED',
+            screenshotUrl: regMethod === 'UPI' ? reg.paymentScreenshotUrl || null : null,
+            status: 'CONFIRMED',
+            declineReason: null,
+            purpose: 'ADMISSION',
+            validFrom: startDate,
+            validTo: expiryDate,
+            createdAt: new Date().toISOString(),
+            confirmedAt: new Date().toISOString(),
+            studentAddress: reg.address || student.address || null,
+            aadhaarNumber: reg.aadhaarNumber ?? student.aadhaarNumber ?? null,
+          };
+          db.payments.unshift(payment);
+
+          return {
+            status: 200 as const,
+            registration: reg,
+            payment: enrichPayment(db, payment),
+            student: toPublicUser(student),
+          };
+        });
+
+        if ('error' in out) {
+          return jsonResponse({ error: out.error }, out.status);
+        }
+        backend.onBroadcast?.('registration_approved');
+        return jsonResponse({
+          registration: out.registration,
+          student: out.student,
+          payment: out.payment,
+        });
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : 'Approval failed.' }, 500);
+      }
+    }
+
+    const regDeclineMatch = matchPath(pathname, '/api/admin/registrations/:id/decline');
+    if (regDeclineMatch) {
+      try {
+        const authRes = await requireLibraryAdmin(req, backend);
+        if (authRes.errorResponse) return authRes.errorResponse;
+        const regId = regDeclineMatch.id;
+        const adminId = authRes.auth!.user.id;
+        const body = await readJsonBody<{ reason?: string }>(req);
+        const reason =
+          String(body.reason || '').trim() ||
+          'Documents or details did not pass verification. Please re-apply.';
+        const out = await backend.mutate((db) => {
+          const reg = db.registrationRequests.find((r) => r.id === regId);
+          if (!reg) return { error: 'Registration request not found.', status: 404 as const };
+          if (reg.status !== 'PENDING') {
+            return { error: `Request was already ${reg.status.toLowerCase()}.`, status: 409 as const };
+          }
+          reg.status = 'DECLINED';
+          reg.declineReason = reason;
+          reg.reviewedAt = new Date().toISOString();
+          reg.reviewedBy = adminId;
+
+          const student =
+            db.users.find((u) => u.id === reg.studentId && u.role === 'student') ||
+            db.users.find((u) => u.mobile === reg.mobile && u.role === 'student');
+          if (student && student.membershipStatus === 'PENDING') {
+            student.membershipStatus = 'DECLINED';
+            student.declineReason = reason;
+          }
+          return { status: 200 as const, registration: reg };
+        });
+        if ('error' in out) {
+          return jsonResponse({ error: out.error }, out.status);
+        }
+        backend.onBroadcast?.('registration_declined');
+        return jsonResponse(out);
+      } catch (err) {
+        return jsonResponse({ error: err instanceof Error ? err.message : 'Decline failed.' }, 500);
+      }
+    }
+  }
+
+  // Admin: Add Student Directly
+  if (method === 'POST' && pathname === '/api/admin/students') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const currentDb = authRes.db;
+    const body = await readJsonBody<{
+      fullName: string;
+      fatherName: string;
+      gender: Gender;
+      email: string;
+      mobile: string;
+      address?: string;
+      password: string;
+      shiftId: ShiftId;
+      planDuration: 1 | 2 | 3;
+      seatNumber: number;
+      paymentMethod?: 'CASH' | 'UPI';
+    }>(req);
+
+    const mobile = sanitizeMobile(body.mobile);
+    if (!body.fullName?.trim() || !/^\d{10}$/.test(mobile)) {
+      return jsonResponse({ error: 'Valid Full Name and 10-digit Mobile are required.' }, 400);
+    }
+    const shift = currentDb.shifts.find((s) => s.id === body.shiftId);
+    if (!shift) {
+      return jsonResponse({ error: 'Invalid shift.' }, 400);
+    }
+    const duration = normalizePlanDuration(body.planDuration);
+    const seatNum = Number(body.seatNumber);
+    const resolvedGender: Gender = body.gender === 'Female' ? 'Female' : 'Male';
+    if (!isSeatAllowedForGender(seatNum, resolvedGender, true)) {
+      return jsonResponse(
+        {
+          error:
+            resolvedGender === 'Female'
+              ? 'Female students can be allotted Girls seats (S1–S12, S23–S36) or Admin Reserved seats (S13–S22, S37–S40).'
+              : 'Male students can be allotted Boys seats (S41–S80) or Admin Reserved seats (S13–S22, S37–S40).',
+        },
+        400
+      );
+    }
+
+    const passwordHash = await hashPassword(body.password || 'Student@123');
+    const out = await backend.mutate((db) => {
+      if (db.users.some((u) => u.mobile === mobile && u.role === 'student')) {
+        return { error: 'A student with this mobile number already exists.', status: 409 as const };
+      }
+      const seatCheck = isSeatAvailableForBooking(db, shift.id, seatNum);
+      if (!seatCheck.available) {
+        return { error: seatCheck.reason || 'Seat unavailable.', status: 409 as const };
+      }
+      const startDate = getIstDate();
+      const expiryDate = addMonthsIsoDate(startDate, duration);
+      const feeAmount = calculateShiftFee(shift, duration);
+      const cleanAddress = String(body.address || '').trim();
+
+      const student: StoredUser = {
+        id: `VDL-2026-${Math.floor(1000 + Math.random() * 8999)}`,
+        role: 'student',
+        fullName: body.fullName.trim(),
+        fatherName: cleanOptionalText(body.fatherName),
+        gender: resolvedGender,
+        email: body.email?.trim() || '',
+        mobile,
+        address: cleanAddress || undefined,
+        passwordHash,
+        photoUrl: null,
+        aadhaarUrl: null,
+        membershipStatus: 'ACTIVE',
+        seatNumber: seatNum,
+        shiftId: shift.id,
+        planDuration: duration,
+        membershipStartDate: startDate,
+        membershipExpiryDate: expiryDate,
+        declineReason: null,
+        createdAt: new Date().toISOString(),
+      };
+      db.users.push(student);
+
+      const receiptNo = `VDL-${db.receiptCounter++}`;
+      const payment: PaymentRecord = {
+        id: `PAY-${Date.now()}`,
+        receiptNo,
+        studentId: student.id,
+        studentName: student.fullName,
+        fatherName: student.fatherName,
+        mobile: student.mobile,
+        shiftId: shift.id,
+        shiftName: shift.name,
+        seatNumber: seatNum,
+        planDuration: duration,
+        amount: feeAmount,
+        method: body.paymentMethod === 'UPI' ? 'UPI' : 'CASH',
+        utr: null,
+        screenshotUrl: null,
+        status: 'CONFIRMED',
+        declineReason: null,
+        purpose: 'ADMISSION',
+        validFrom: startDate,
+        validTo: expiryDate,
+        createdAt: new Date().toISOString(),
+        confirmedAt: new Date().toISOString(),
+        studentAddress: cleanAddress || null,
+      };
+      db.payments.unshift(payment);
+      return {
+        status: 201 as const,
+        student: toPublicUser(student),
+        payment: enrichPayment(db, payment),
+      };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    backend.onBroadcast?.('student_added');
+    return jsonResponse({ status: 201, student: out.student, payment: out.payment }, 201);
+  }
+
+  // Admin: Offline Seat Allotment
+  if (method === 'POST') {
+    const allotMatch = matchPath(pathname, '/api/admin/students/:id/allot-seat');
+    if (allotMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const currentDb = authRes.db;
+      const studentId = allotMatch.id;
+      const body = await readJsonBody<{
+        shiftId: ShiftId;
+        planDuration: 1 | 2 | 3;
+        seatNumber: number;
+        amount?: number;
+        method?: 'CASH' | 'UPI';
+        utr?: string | null;
+        paymentScreenshotUrl?: string | null;
+        fullName?: string;
+        fatherName?: string;
+        gender?: Gender;
+        email?: string;
+        address?: string;
+        aadhaarFrontUrl?: string | null;
+        aadhaarBackUrl?: string | null;
+        aadhaarNumber?: string | null;
+        photoUrl?: string | null;
+      }>(req);
+
+      const {
+        shiftId,
+        planDuration,
+        seatNumber,
+        amount,
+        method: payMeth,
+        utr,
+        paymentScreenshotUrl,
+        fullName,
+        fatherName,
+        gender,
+        email,
+        address,
+        aadhaarFrontUrl,
+        aadhaarBackUrl,
+        aadhaarNumber,
+        photoUrl,
+      } = body;
+
+      const seatNum = Number(seatNumber);
+      if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > 80) {
+        return jsonResponse({ error: 'Please select a valid seat (S1–S80).' }, 400);
+      }
+      const shift = currentDb.shifts.find((s) => s.id === shiftId);
+      if (!shift) {
+        return jsonResponse({ error: 'Invalid shift selected.' }, 400);
+      }
+      const cleanEmail = typeof email === 'string' ? email.trim() : undefined;
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return jsonResponse({ error: 'Enter a valid Email address or leave it blank.' }, 400);
+      }
+      const cleanAadhaarDigits =
+        aadhaarNumber !== undefined && aadhaarNumber !== null
+          ? String(aadhaarNumber).replace(/\D/g, '')
+          : undefined;
+      if (cleanAadhaarDigits && !/^\d{12}$|^\d{16}$/.test(cleanAadhaarDigits)) {
+        return jsonResponse(
+          { error: 'Aadhaar number must be 12 (or 16 VID) digits if entered.' },
+          400
+        );
+      }
+      if (aadhaarFrontUrl && !isValidUploadOrUrl(aadhaarFrontUrl)) {
+        return jsonResponse({ error: 'Invalid Aadhaar Front photo URL.' }, 400);
+      }
+      if (aadhaarBackUrl && !isValidUploadOrUrl(aadhaarBackUrl)) {
+        return jsonResponse({ error: 'Invalid Aadhaar Back photo URL.' }, 400);
+      }
+      if (photoUrl && !isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse({ error: 'Invalid Student photo URL.' }, 400);
+      }
+      if (paymentScreenshotUrl && !isValidUploadOrUrl(paymentScreenshotUrl)) {
+        return jsonResponse({ error: 'Invalid Payment screenshot URL.' }, 400);
+      }
+
+      const duration = normalizePlanDuration(planDuration);
+      const payMethod: 'CASH' | 'UPI' = payMeth === 'UPI' ? 'UPI' : 'CASH';
+      const cleanUtr = typeof utr === 'string' && utr.trim() ? utr.trim().slice(0, 64) : null;
+      const cleanScreenshot =
+        payMethod === 'UPI' && paymentScreenshotUrl && isValidUploadOrUrl(paymentScreenshotUrl)
+          ? paymentScreenshotUrl.trim()
+          : null;
+      const defaultFee = calculateShiftFee(shift, duration);
+      const parsedAmount =
+        amount != null && Number.isFinite(Number(amount)) && Number(amount) >= 0
+          ? Math.round(Number(amount))
+          : defaultFee;
+
+      const out = await backend.mutate((db) => {
+        const student = db.users.find((u) => u.id === studentId && u.role === 'student');
+        if (!student) {
+          return { error: 'Registered student account not found.', status: 404 as const };
+        }
+
+        const effectiveGender: Gender =
+          gender === 'Female' || gender === 'Male' ? gender : student.gender;
+
+        if (!isSeatAllowedForGender(seatNum, effectiveGender, true)) {
+          return {
+            error:
+              effectiveGender === 'Female'
+                ? `Seat ${formatSeatCode(seatNum)} is in Boys Section. Select an Admin Reserved seat (S13–S22, S37–S40) or Girls seat (S1–S12, S23–S36).`
+                : `Seat ${formatSeatCode(seatNum)} is in Girls Section. Select an Admin Reserved seat (S13–S22, S37–S40) or Boys seat (S41–S80).`,
+            status: 400 as const,
+          };
+        }
+
+        const seatCheck = isSeatAvailableForBooking(db, shift.id, seatNum, student.id);
+        if (!seatCheck.available) {
+          return { error: seatCheck.reason || 'Selected seat is unavailable.', status: 409 as const };
+        }
+
+        const startDate = getIstDate();
+        const expiryDate = addMonthsIsoDate(startDate, duration);
+        const hadPreviousMembership =
+          student.seatNumber != null && student.membershipStatus === 'ACTIVE';
+
+        db.attendance = db.attendance.filter((a) => a.studentId !== student.id);
+
+        if (typeof fullName === 'string' && fullName.trim()) {
+          student.fullName = fullName.trim();
+        }
+        if (fatherName !== undefined) {
+          student.fatherName = cleanOptionalText(fatherName);
+        }
+        student.gender = effectiveGender;
+        if (email !== undefined) {
+          student.email = email.trim();
+        }
+        if (address !== undefined) {
+          const addrClean = address.trim();
+          student.address = addrClean || undefined;
+        }
+        if (aadhaarFrontUrl !== undefined) {
+          student.aadhaarFrontUrl = aadhaarFrontUrl ? aadhaarFrontUrl.trim() : null;
+          student.aadhaarUrl = student.aadhaarFrontUrl;
+        }
+        if (aadhaarBackUrl !== undefined) {
+          student.aadhaarBackUrl = aadhaarBackUrl ? aadhaarBackUrl.trim() : null;
+        }
+        if (cleanAadhaarDigits !== undefined) {
+          student.aadhaarNumber = cleanAadhaarDigits || null;
+        }
+        if (photoUrl !== undefined) {
+          student.photoUrl = photoUrl ? photoUrl.trim() : null;
+        }
+
+        student.membershipStatus = 'ACTIVE';
+        student.seatNumber = seatNum;
+        student.shiftId = shift.id;
+        student.planDuration = duration;
+        student.membershipStartDate = startDate;
+        student.membershipExpiryDate = expiryDate;
+        student.declineReason = null;
+
+        const hasAadhaarKyc = Boolean(
+          student.aadhaarFrontUrl ||
+            student.aadhaarBackUrl ||
+            student.aadhaarUrl ||
+            student.aadhaarNumber
+        );
+
+        const receiptNo = `VDL-${db.receiptCounter++}`;
+        const payment: PaymentRecord = {
+          id: `PAY-${Date.now()}`,
+          receiptNo,
+          studentId: student.id,
+          studentName: student.fullName,
+          fatherName: cleanOptionalText(student.fatherName),
+          mobile: student.mobile,
+          shiftId: shift.id,
+          shiftName: shift.name,
+          seatNumber: seatNum,
+          planDuration: duration,
+          amount: parsedAmount,
+          method: payMethod,
+          utr: payMethod === 'UPI' ? cleanUtr : null,
+          screenshotUrl: cleanScreenshot,
+          status: 'CONFIRMED',
+          declineReason: null,
+          purpose: hadPreviousMembership ? 'RENEWAL' : 'ADMISSION',
+          validFrom: startDate,
+          validTo: expiryDate,
+          createdAt: new Date().toISOString(),
+          confirmedAt: new Date().toISOString(),
+          studentPhotoUrl: student.photoUrl || null,
+          studentAddress: cleanOptionalText(student.address) || null,
+          aadhaarNumber: student.aadhaarNumber || null,
+          hasAadhaarKyc,
+        };
+        db.payments.unshift(payment);
+
+        return {
+          status: 200 as const,
+          student: toPublicUser(student),
+          payment: enrichPayment(db, payment),
+        };
+      });
+
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('seat_allotted');
+      return jsonResponse({ student: out.student, payment: out.payment });
+    }
+  }
+
+  // Admin: Edit Student
+  if (method === 'PATCH') {
+    const editStudentMatch = matchPath(pathname, '/api/admin/students/:id');
+    if (editStudentMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = editStudentMatch.id;
+      const body = await readJsonBody<Partial<PublicUser>>(req);
+      const {
+        fullName,
+        fatherName,
+        email,
+        address,
+        gender,
+        shiftId,
+        seatNumber,
+        membershipExpiryDate,
+        membershipStatus,
+      } = body;
+
+      const out = await backend.mutate((db) => {
+        const st = db.users.find((u) => u.id === id && u.role === 'student');
+        if (!st) return { error: 'Student not found.', status: 404 as const };
+
+        const targetGender = gender ?? st.gender;
+        const targetShift = shiftId ?? st.shiftId;
+        const targetSeat = seatNumber !== undefined ? seatNumber : st.seatNumber;
+        const targetStatus = membershipStatus ?? st.membershipStatus;
+
+        if (targetSeat != null && !isSeatAllowedForGender(Number(targetSeat), targetGender, true)) {
+          return {
+            error:
+              targetGender === 'Female'
+                ? 'Female students can be assigned Girls seats (S1–S12, S23–S36) or Admin seats (S13–S22, S37–S40).'
+                : 'Male students can be assigned Boys seats (S41–S80) or Admin seats (S13–S22, S37–S40).',
+            status: 400 as const,
+          };
+        }
+
+        if (
+          targetShift &&
+          targetSeat != null &&
+          (targetStatus === 'ACTIVE' || targetStatus === 'EXPIRED') &&
+          (targetShift !== st.shiftId || targetSeat !== st.seatNumber)
+        ) {
+          const check = isSeatAvailableForBooking(db, targetShift, targetSeat, st.id);
+          if (!check.available) return { error: check.reason || 'Seat conflict.', status: 409 as const };
+        }
+
+        if (fullName !== undefined) st.fullName = fullName.trim();
+        if (fatherName !== undefined) st.fatherName = fatherName.trim();
+        if (email !== undefined) st.email = email.trim();
+        if (address !== undefined) st.address = address.trim();
+        if (gender !== undefined) st.gender = gender;
+        if (shiftId !== undefined) st.shiftId = shiftId;
+        if (seatNumber !== undefined) st.seatNumber = seatNumber;
+        if (membershipExpiryDate !== undefined) st.membershipExpiryDate = membershipExpiryDate;
+        if (membershipStatus !== undefined) st.membershipStatus = membershipStatus;
+        if (st.membershipStatus === 'EXPIRED') {
+          db.attendance = db.attendance.filter((a) => a.studentId !== st.id);
+        }
+
+        return { status: 200 as const, student: toPublicUser(st) };
+      });
+
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('student_updated');
+      return jsonResponse(out);
+    }
+  }
+
+  // Admin: Delete Student
+  if (method === 'DELETE') {
+    const delStudentMatch = matchPath(pathname, '/api/admin/students/:id');
+    if (delStudentMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = delStudentMatch.id;
+      await backend.mutate((db) => {
+        db.users = db.users.filter((u) => !(u.id === id && u.role === 'student'));
+        db.sessions = db.sessions.filter((s) => s.userId !== id);
+      });
+      backend.onBroadcast?.('student_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Update Shift Config
+  if (method === 'PUT') {
+    const shiftMatch = matchPath(pathname, '/api/admin/shifts/:id');
+    if (shiftMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const shiftId = shiftMatch.id as ShiftId;
+      const body = await readJsonBody<Partial<Shift>>(req);
+
+      const out = await backend.mutate((db) => {
+        const shift = db.shifts.find((s) => s.id === shiftId);
+        if (!shift) return { error: 'Shift not found.', status: 404 as const };
+
+        if (body.name !== undefined && body.name.trim()) shift.name = body.name.trim();
+        if (body.startTime !== undefined && body.startTime.trim())
+          shift.startTime = body.startTime.trim();
+        if (body.endTime !== undefined && body.endTime.trim()) shift.endTime = body.endTime.trim();
+        if (body.entryExitWindow !== undefined && body.entryExitWindow.trim())
+          shift.entryExitWindow = body.entryExitWindow.trim();
+        if (body.fee1Month !== undefined && Number(body.fee1Month) >= 0)
+          shift.fee1Month = Number(body.fee1Month);
+        if (body.fee3Month !== undefined) {
+          shift.fee3Month =
+            body.fee3Month === null || (body.fee3Month as unknown) === ''
+              ? null
+              : Number(body.fee3Month);
+        }
+
+        return { status: 200 as const, shift };
+      });
+
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('shifts_updated');
+      return jsonResponse(out);
+    }
+  }
+
+  // Admin: Update Library Settings
+  if (method === 'PUT' && pathname === '/api/admin/settings') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const updates = await readJsonBody<Partial<LibrarySettings>>(req);
+    const settings = await backend.mutate((db) => {
+      if (updates.upiId !== undefined) db.settings.upiId = updates.upiId.trim();
+      if (updates.upiPayeeName !== undefined) db.settings.upiPayeeName = updates.upiPayeeName.trim();
+      if (updates.wifiSsid !== undefined) db.settings.wifiSsid = updates.wifiSsid.trim();
+      if (updates.wifiPassword !== undefined) db.settings.wifiPassword = updates.wifiPassword.trim();
+      if (updates.libraryHours !== undefined) db.settings.libraryHours = updates.libraryHours.trim();
+      if (updates.customLogoUrl !== undefined) db.settings.customLogoUrl = updates.customLogoUrl;
+      if (updates.facilityCardUrl !== undefined)
+        db.settings.facilityCardUrl = updates.facilityCardUrl;
+      return db.settings;
+    });
+    backend.onBroadcast?.('settings_updated');
+    return jsonResponse({ settings });
+  }
+
+  // Admin: Verify or Decline Manual UPI Payment
+  if (method === 'POST') {
+    const payVerifyMatch = matchPath(pathname, '/api/admin/payments/:id/verify');
+    if (payVerifyMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const payId = payVerifyMatch.id;
+      const body = await readJsonBody<{ action: 'CONFIRM' | 'DECLINE'; reason?: string }>(req);
+
+      const out = await backend.mutate((db) => {
+        const pay = db.payments.find((p) => p.id === payId);
+        if (!pay) return { error: 'Payment record not found.', status: 404 as const };
+        if (pay.status !== 'PENDING')
+          return { error: 'Payment already processed.', status: 409 as const };
+
+        if (body.action === 'DECLINE') {
+          pay.status = 'DECLINED';
+          pay.declineReason =
+            body.reason?.trim() || 'UTR could not be matched with bank statement.';
+          return { status: 200 as const, payment: enrichPayment(db, pay) };
+        }
+
+        const student = db.users.find((u) => u.id === pay.studentId);
+        if (!student) return { error: 'Student not found.', status: 404 as const };
+
+        const check = isSeatAvailableForBooking(db, pay.shiftId, pay.seatNumber, student.id);
+        if (!check.available) {
+          return { error: check.reason || 'Seat conflict.', status: 409 as const };
+        }
+
+        const wasInactive = student.membershipStatus !== 'ACTIVE';
+        const baseDate =
+          !wasInactive &&
+          student.membershipExpiryDate &&
+          student.membershipExpiryDate >= getIstDate()
+            ? student.membershipExpiryDate
+            : getIstDate();
+        const validFrom = getIstDate();
+        const validTo = addMonthsIsoDate(baseDate, pay.planDuration);
+
+        if (wasInactive) {
+          db.attendance = db.attendance.filter((a) => a.studentId !== student.id);
+          student.membershipStartDate = validFrom;
+        } else if (!student.membershipStartDate) {
+          student.membershipStartDate = validFrom;
+        }
+
+        student.membershipStatus = 'ACTIVE';
+        student.seatNumber = pay.seatNumber;
+        student.shiftId = pay.shiftId;
+        student.planDuration = pay.planDuration;
+        student.membershipExpiryDate = validTo;
+
+        pay.status = 'CONFIRMED';
+        pay.validFrom = validFrom;
+        pay.validTo = validTo;
+        pay.confirmedAt = new Date().toISOString();
+        pay.studentAddress = student.address || null;
+
+        return { status: 200 as const, payment: enrichPayment(db, pay) };
+      });
+
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('payment_verified');
+      return jsonResponse(out);
+    }
+  }
+
+  // Admin: Collect Cash / Record Manual Payment
+  if (method === 'POST' && pathname === '/api/admin/payments/cash') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<{
+      studentId: string;
+      shiftId: ShiftId;
+      planDuration: 1 | 2 | 3;
+      seatNumber: number;
+      amount?: number;
+      method?: 'CASH' | 'UPI';
+    }>(req);
+
+    const out = await backend.mutate((db) => {
+      const student = db.users.find((u) => u.id === body.studentId && u.role === 'student');
+      if (!student) return { error: 'Student not found.', status: 404 as const };
+      const shift = db.shifts.find((s) => s.id === body.shiftId);
+      if (!shift) return { error: 'Shift not found.', status: 404 as const };
+
+      const seatNum = Number(body.seatNumber);
+      const check = isSeatAvailableForBooking(db, shift.id, seatNum, student.id);
+      if (!check.available) return { error: check.reason || 'Seat conflict.', status: 409 as const };
+
+      const duration = normalizePlanDuration(body.planDuration);
+      const fee = body.amount != null ? Number(body.amount) : calculateShiftFee(shift, duration);
+      const today = getIstDate();
+      const wasInactive = student.membershipStatus !== 'ACTIVE';
+      const baseDate =
+        !wasInactive && student.membershipExpiryDate && student.membershipExpiryDate >= today
+          ? student.membershipExpiryDate
+          : today;
+      const validTo = addMonthsIsoDate(baseDate, duration);
+
+      if (wasInactive) {
+        db.attendance = db.attendance.filter((a) => a.studentId !== student.id);
+        student.membershipStartDate = today;
+      } else if (!student.membershipStartDate) {
+        student.membershipStartDate = today;
+      }
+
+      student.membershipStatus = 'ACTIVE';
+      student.seatNumber = seatNum;
+      student.shiftId = shift.id;
+      student.planDuration = duration;
+      student.membershipExpiryDate = validTo;
+
+      const receiptNo = `VDL-${db.receiptCounter++}`;
+      const payment: PaymentRecord = {
+        id: `PAY-${Date.now()}`,
+        receiptNo,
+        studentId: student.id,
+        studentName: student.fullName,
+        fatherName: student.fatherName,
+        mobile: student.mobile,
+        shiftId: shift.id,
+        shiftName: shift.name,
+        seatNumber: seatNum,
+        planDuration: duration,
+        amount: fee,
+        method: body.method === 'UPI' ? 'UPI' : 'CASH',
+        utr: body.method === 'UPI' ? 'DESK-UPI' : null,
+        screenshotUrl: null,
+        status: 'CONFIRMED',
+        declineReason: null,
+        purpose: 'RENEWAL',
+        validFrom: today,
+        validTo,
+        createdAt: new Date().toISOString(),
+        confirmedAt: new Date().toISOString(),
+        studentAddress: student.address || null,
+      };
+      db.payments.unshift(payment);
+      return { status: 201 as const, payment: enrichPayment(db, payment) };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    backend.onBroadcast?.('cash_collected');
+    return jsonResponse(out, 201);
+  }
+
+  // Admin: Delete Payment Record
+  if (method === 'DELETE') {
+    const delPayMatch = matchPath(pathname, '/api/admin/payments/:id');
+    if (delPayMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = delPayMatch.id;
+      await backend.mutate((db) => {
+        db.payments = db.payments.filter((p) => p.id !== id);
+      });
+      backend.onBroadcast?.('payment_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Create Announcement
+  if (method === 'POST' && pathname === '/api/admin/announcements') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<
+      Partial<Announcement> & { durationMinutes?: number }
+    >(req);
+    if (!body.title?.trim() || !body.message?.trim()) {
+      return jsonResponse({ error: 'Title and message are required.' }, 400);
+    }
+    const parsedMinutes = Number(body.durationMinutes);
+    const effectiveMinutes =
+      Number.isFinite(parsedMinutes) && parsedMinutes > 0
+        ? Math.min(43200, Math.max(1, Math.round(parsedMinutes)))
+        : 1440;
+
+    const computedLabel =
+      body.durationLabel?.trim() ||
+      (effectiveMinutes < 60
+        ? `${effectiveMinutes} Min${effectiveMinutes > 1 ? 's' : ''}`
+        : effectiveMinutes % 1440 === 0
+        ? `${effectiveMinutes / 1440} Day${effectiveMinutes / 1440 > 1 ? 's' : ''}`
+        : effectiveMinutes % 60 === 0
+        ? `${effectiveMinutes / 60} Hour${effectiveMinutes / 60 > 1 ? 's' : ''}`
+        : `${effectiveMinutes} Mins`);
+
+    const nowMs = Date.now();
+    const ann = await backend.mutate((db) => {
+      pruneExpiredAnnouncements(db);
+      const item: Announcement = {
+        id: `ANN-${nowMs}`,
+        title: body.title!.trim(),
+        message: body.message!.trim(),
+        category: body.category || 'Notice',
+        createdAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + effectiveMinutes * 60000).toISOString(),
+        durationLabel: computedLabel,
+      };
+      db.announcements.unshift(item);
+      return item;
+    });
+    backend.onBroadcast?.('announcement_created');
+    return jsonResponse({ announcement: ann }, 201);
+  }
+
+  // Admin: Delete Announcement
+  if (method === 'DELETE') {
+    const delAnnMatch = matchPath(pathname, '/api/admin/announcements/:id');
+    if (delAnnMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = delAnnMatch.id;
+      await backend.mutate((db) => {
+        db.announcements = db.announcements.filter((a) => a.id !== id);
+      });
+      backend.onBroadcast?.('announcement_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Reply Complaint
+  if (method === 'POST') {
+    const cmpReplyMatch = matchPath(pathname, '/api/admin/complaints/:id/reply');
+    if (cmpReplyMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = cmpReplyMatch.id;
+      const body = await readJsonBody<{ adminReply?: string; markResolved?: boolean }>(req);
+      const out = await backend.mutate((db) => {
+        const cmp = db.complaints.find((c) => c.id === id);
+        if (!cmp) return null;
+        if (body.adminReply !== undefined && body.adminReply.trim()) {
+          cmp.adminReply = body.adminReply.trim();
+          cmp.repliedAt = new Date().toISOString();
+        }
+        if (body.markResolved) {
+          cmp.status = 'RESOLVED';
+        }
+        return cmp;
+      });
+      if (!out) {
+        return jsonResponse({ error: 'Complaint not found.' }, 404);
+      }
+      backend.onBroadcast?.('complaint_updated');
+      return jsonResponse({ complaint: out });
+    }
+  }
+
+  // Admin: Delete Complaint
+  if (method === 'DELETE') {
+    const delCmpMatch = matchPath(pathname, '/api/admin/complaints/:id');
+    if (delCmpMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = delCmpMatch.id;
+      await backend.mutate((db) => {
+        db.complaints = db.complaints.filter((c) => c.id !== id);
+      });
+      backend.onBroadcast?.('complaint_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Review Password Requests
+  if (method === 'POST') {
+    const prMatch = matchPath(pathname, '/api/admin/password-requests/:id/review');
+    if (prMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = prMatch.id;
+      const body = await readJsonBody<{ action: 'APPROVE' | 'REJECT' }>(req);
+      const out = await backend.mutate((db) => {
+        const pr = db.passwordRequests.find((p) => p.id === id);
+        if (!pr) return { error: 'Request not found.', status: 404 as const };
+        if (pr.status !== 'PENDING') return { error: 'Already reviewed.', status: 409 as const };
+
+        pr.reviewedAt = new Date().toISOString();
+        if (body.action === 'APPROVE') {
+          const student = db.users.find((u) => u.id === pr.studentId);
+          if (student) {
+            student.passwordHash = pr.newPasswordHash;
+          }
+          pr.status = 'APPROVED';
+        } else {
+          pr.status = 'REJECTED';
+        }
+        return { status: 200 as const, id: pr.id, requestStatus: pr.status };
+      });
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('password_reviewed');
+      return jsonResponse(out);
+    }
+  }
+
+  // Admin: Change Admin Password & Credentials
+  if (method === 'POST' && pathname === '/api/admin/change-password') {
+    const authRes = await requireAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const admin = authRes.auth!.user;
+    const body = await readJsonBody<{
+      currentPassword?: string;
+      newPassword?: string;
+      newMobile?: string;
+    }>(req);
+
+    if ((admin.adminPanel || 'library') === 'cyber-sac' && (env.CAFE_ADMIN_PASSWORD || '').trim()) {
+      return jsonResponse(
+        {
+          error:
+            'Cyber Cafe & SAC Admin credentials are managed via server secrets (CAFE_ADMIN_PASSWORD).',
+        },
+        400
+      );
+    }
+    if (!body.currentPassword || !(await verifyPassword(body.currentPassword, admin.passwordHash))) {
+      return jsonResponse({ error: 'Current password is incorrect.' }, 400);
+    }
+
+    let cleanMobile: string | undefined;
+    if (body.newMobile !== undefined && String(body.newMobile).trim() !== '') {
+      cleanMobile = sanitizeMobile(body.newMobile);
+      if (!/^\d{10}$/.test(cleanMobile)) {
+        return jsonResponse(
+          { error: 'Enter a valid 10-digit administrator mobile number.' },
+          400
+        );
+      }
+    }
+
+    if (body.newPassword !== undefined && body.newPassword !== '') {
+      if (body.newPassword.length < 6) {
+        return jsonResponse({ error: 'New password must be at least 6 characters.' }, 400);
+      }
+    } else if (!cleanMobile) {
+      return jsonResponse({ error: 'Provide a new password or new mobile number.' }, 400);
+    }
+
+    const newHash = body.newPassword ? await hashPassword(body.newPassword) : null;
+    const out = await backend.mutate((db) => {
+      if (cleanMobile) {
+        const conflict = db.users.find(
+          (u) =>
+            u.id !== admin.id &&
+            u.mobile === cleanMobile &&
+            (u.role === 'student' ||
+              (u.adminPanel || 'library') === (admin.adminPanel || 'library'))
+        );
+        if (conflict) {
+          return {
+            error: 'This mobile number is already assigned to another account.',
+            status: 409 as const,
+          };
+        }
+      }
+      const u = db.users.find((x) => x.id === admin.id);
+      if (!u) return { error: 'Admin account not found.', status: 404 as const };
+      if (newHash) u.passwordHash = newHash;
+      if (cleanMobile) u.mobile = cleanMobile;
+      return { user: toPublicUser(u), status: 200 as const };
+    });
+
+    if ('error' in out) {
+      return jsonResponse({ error: out.error }, out.status);
+    }
+    return jsonResponse({ ok: true, user: out.user });
+  }
+
+  // Admin: Clean 60+ day old logs
+  if (method === 'POST' && pathname === '/api/admin/maintenance/clean-old') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const cutoff = Date.now() - 60 * 86400000;
+    const counts = await backend.mutate((db) => {
+      const oldAtt = db.attendance.length;
+      const oldCmp = db.complaints.length;
+      db.attendance = db.attendance.filter(
+        (a) => a.status === 'INSIDE' || new Date(a.checkInTime).getTime() >= cutoff
+      );
+      db.complaints = db.complaints.filter(
+        (c) => c.status === 'PENDING' || new Date(c.createdAt).getTime() >= cutoff
+      );
+      return {
+        removedAttendance: oldAtt - db.attendance.length,
+        removedComplaints: oldCmp - db.complaints.length,
+      };
+    });
+    backend.onBroadcast?.('maintenance_cleaned');
+    return jsonResponse(counts);
+  }
+
+  // --- ADMIN ROUTES (CYBER CAFE & SAMRAT ASHOK CLUB) ---
+  if (method === 'GET' && pathname === '/api/admin/cafe-sac/overview') {
+    const authRes = await requireCafeSacAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const db = authRes.db;
+    return jsonResponse({
+      settings: db.settings,
+      cafeSettings: db.cafeSettings || defaultCyberCafeSettings(),
+      competitionRegistrations: db.competitionRegistrations || [],
+      competitionStaffRegistrations: db.competitionStaffRegistrations || [],
+      staffPortalAccessInfo: {
+        accessId:
+          (env.STAFF_PORTAL_ACCESS_ID || '').trim().toUpperCase() ||
+          db.staffPortalAccess?.accessId ||
+          'SAC-STAFF-2026',
+        updatedAt: db.staffPortalAccess?.updatedAt || null,
+      },
+      cafeInquiries: db.cafeInquiries || [],
+    });
+  }
+
+  // Admin: Update Cyber Cafe & SAC Competition Settings
+  if (method === 'PUT' && pathname === '/api/admin/cyber-cafe/settings') {
+    const authRes = await requireCafeSacAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const updates = await readJsonBody<Partial<CyberCafeSettings>>(req);
+    const cafeSettings = await backend.mutate((db) => {
+      if (!db.cafeSettings) db.cafeSettings = defaultCyberCafeSettings();
+      const target = db.cafeSettings;
+      if (updates.cafeName !== undefined)
+        target.cafeName = updates.cafeName.trim() || "Diya's Cyber Cafe";
+      if (updates.cafeTagline !== undefined) target.cafeTagline = updates.cafeTagline.trim();
+      if (updates.cafeEmail !== undefined) target.cafeEmail = updates.cafeEmail.trim();
+      if (updates.cafeHours !== undefined) target.cafeHours = updates.cafeHours.trim();
+      if (updates.libraryHoursDisplay !== undefined)
+        target.libraryHoursDisplay = updates.libraryHoursDisplay.trim();
+      if (updates.googleMapUrl !== undefined) target.googleMapUrl = updates.googleMapUrl.trim();
+      if (updates.whatsappLink !== undefined) target.whatsappLink = updates.whatsappLink.trim();
+      if (updates.facebookLink !== undefined) target.facebookLink = updates.facebookLink.trim();
+      if (updates.instagramLink !== undefined) target.instagramLink = updates.instagramLink.trim();
+      if (updates.telegramLink !== undefined) target.telegramLink = updates.telegramLink.trim();
+      const prevYear = String(target.competitionYear || '').trim();
+      const prevDateYear = /^\d{4}/.test(String(target.competitionExamDate || ''))
+        ? String(target.competitionExamDate).slice(0, 4)
+        : '';
+      if (updates.competitionHeading !== undefined)
+        target.competitionHeading = updates.competitionHeading.trim();
+      if (updates.competitionExamDate !== undefined)
+        target.competitionExamDate = updates.competitionExamDate.trim();
+      const nextDateYear = /^\d{4}/.test(String(target.competitionExamDate || ''))
+        ? String(target.competitionExamDate).slice(0, 4)
+        : '';
+      if (updates.competitionYear !== undefined) {
+        const incomingYear = updates.competitionYear.trim();
+        if (
+          nextDateYear &&
+          nextDateYear !== prevDateYear &&
+          (!incomingYear || incomingYear === prevYear)
+        ) {
+          target.competitionYear = nextDateYear;
+        } else {
+          target.competitionYear = incomingYear;
+        }
+      } else if (nextDateYear && nextDateYear !== prevDateYear) {
+        target.competitionYear = nextDateYear;
+      }
+      if (updates.competitionTitle !== undefined)
+        target.competitionTitle = updates.competitionTitle.trim();
+      if (updates.competitionBannerSub !== undefined)
+        target.competitionBannerSub = updates.competitionBannerSub.trim();
+      if (updates.competitionSubjects !== undefined)
+        target.competitionSubjects = updates.competitionSubjects.trim();
+      if (updates.competitionReportingTime !== undefined)
+        target.competitionReportingTime = updates.competitionReportingTime.trim();
+      if (updates.competitionExamTiming !== undefined)
+        target.competitionExamTiming = updates.competitionExamTiming.trim();
+      if (updates.competitionExamCenter !== undefined)
+        target.competitionExamCenter = updates.competitionExamCenter.trim();
+      if (updates.competitionFormStartAt !== undefined)
+        target.competitionFormStartAt = updates.competitionFormStartAt.trim();
+      if (updates.competitionFormEndAt !== undefined)
+        target.competitionFormEndAt = updates.competitionFormEndAt.trim();
+      if (updates.competitionAutoScheduleEnforce !== undefined)
+        target.competitionAutoScheduleEnforce = Boolean(updates.competitionAutoScheduleEnforce);
+      if (updates.competitionIntroNotes !== undefined)
+        target.competitionIntroNotes = updates.competitionIntroNotes;
+      if (updates.competitionTerms !== undefined)
+        target.competitionTerms = updates.competitionTerms;
+      if (updates.competitionPhotoInstruction !== undefined)
+        target.competitionPhotoInstruction = updates.competitionPhotoInstruction.trim();
+      if (updates.competitionSchoolIdInstruction !== undefined)
+        target.competitionSchoolIdInstruction = updates.competitionSchoolIdInstruction.trim();
+      if (updates.competitionResultInstruction !== undefined)
+        target.competitionResultInstruction = updates.competitionResultInstruction.trim();
+      if (updates.competitionAdmitInstructions !== undefined)
+        target.competitionAdmitInstructions = updates.competitionAdmitInstructions;
+      if (updates.competitionRollStart !== undefined) {
+        target.competitionRollStart = Math.max(
+          1001,
+          Math.floor(Number(updates.competitionRollStart) || 1001)
+        );
+      }
+      if (updates.competitionAdmitCardsLive !== undefined)
+        target.competitionAdmitCardsLive = Boolean(updates.competitionAdmitCardsLive);
+      if (updates.competitionStudentFormOpen !== undefined)
+        target.competitionStudentFormOpen = Boolean(updates.competitionStudentFormOpen);
+      if (updates.competitionStaffFormOpen !== undefined)
+        target.competitionStaffFormOpen = Boolean(updates.competitionStaffFormOpen);
+      if (updates.competitionStudentClosedNote !== undefined)
+        target.competitionStudentClosedNote = updates.competitionStudentClosedNote.trim();
+      if (updates.competitionStaffClosedNote !== undefined)
+        target.competitionStaffClosedNote = updates.competitionStaffClosedNote.trim();
+      if (updates.competitionFeeEnabled !== undefined)
+        target.competitionFeeEnabled = Boolean(updates.competitionFeeEnabled);
+      if (updates.competitionFeeAmount !== undefined) {
+        target.competitionFeeAmount = Math.max(
+          0,
+          Math.round(Number(updates.competitionFeeAmount) || 0)
+        );
+      }
+      return target;
+    });
+    backend.onBroadcast?.('cafe_settings_updated');
+    return jsonResponse({ cafeSettings });
+  }
+
+  // Admin: Edit Competition Candidate Registration
+  if (method === 'PATCH') {
+    const compMatch = matchPath(pathname, '/api/admin/competition/registrations/:id');
+    if (compMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = compMatch.id;
+      const updates = await readJsonBody<Partial<CompetitionRegistration>>(req);
+      const out = await backend.mutate((db) => {
+        if (!db.competitionRegistrations) db.competitionRegistrations = [];
+        const rec = db.competitionRegistrations.find((r) => r.id === id);
+        if (!rec) return null;
+        if (updates.fullName !== undefined && updates.fullName.trim())
+          rec.fullName = updates.fullName.trim();
+        if (updates.fatherName !== undefined && updates.fatherName.trim())
+          rec.fatherName = updates.fatherName.trim();
+        if (updates.motherName !== undefined)
+          rec.motherName = updates.motherName.trim() || undefined;
+        if (updates.dob !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(updates.dob.trim()))
+          rec.dob = updates.dob.trim();
+        if (updates.gender === 'Male' || updates.gender === 'Female') rec.gender = updates.gender;
+        if (updates.examMode === 'Hindi' || updates.examMode === 'English')
+          rec.examMode = updates.examMode;
+        if (updates.className !== undefined && updates.className.trim()) {
+          rec.className = updates.className.trim();
+          rec.category = deriveCompetitionCategory(rec.className);
+        }
+        if (
+          updates.category &&
+          ['Primary', 'Junior', 'Senior', 'Open'].includes(updates.category)
+        ) {
+          rec.category = updates.category;
+        }
+        if (updates.rollNumber !== undefined && /^\d{4,}$/.test(updates.rollNumber.trim())) {
+          const candidateRoll = updates.rollNumber.trim();
+          const collision = db.competitionRegistrations.some(
+            (other) => other.id !== rec.id && other.rollNumber === candidateRoll
+          );
+          if (!collision) rec.rollNumber = candidateRoll;
+        }
+        if (updates.schoolName !== undefined && updates.schoolName.trim())
+          rec.schoolName = updates.schoolName.trim();
+        if (updates.coachingName !== undefined)
+          rec.coachingName = updates.coachingName.trim() || undefined;
+        if (updates.address !== undefined && updates.address.trim())
+          rec.address = updates.address.trim();
+        if (updates.mobile !== undefined) {
+          const m = sanitizeMobile(updates.mobile);
+          if (/^\d{10}$/.test(m)) rec.mobile = m;
+        }
+        if (updates.email !== undefined) rec.email = updates.email.trim().toLowerCase();
+        if (updates.paymentStatus && ['FREE', 'PAID', 'PENDING'].includes(updates.paymentStatus)) {
+          rec.paymentStatus = updates.paymentStatus;
+        }
+        if (updates.admitCardReleased !== undefined) {
+          rec.admitCardReleased = Boolean(updates.admitCardReleased);
+        }
+        rec.updatedAt = new Date().toISOString();
+        return rec;
+      });
+      if (!out) {
+        return jsonResponse({ error: 'Candidate registration not found.' }, 404);
+      }
+      backend.onBroadcast?.('competition_updated');
+      return jsonResponse({ registration: out });
+    }
+  }
+
+  // Admin: Delete Competition Candidate Registration
+  if (method === 'DELETE') {
+    const delCompMatch = matchPath(pathname, '/api/admin/competition/registrations/:id');
+    if (delCompMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = delCompMatch.id;
+      await backend.mutate((db) => {
+        db.competitionRegistrations = (db.competitionRegistrations || []).filter(
+          (r) => r.id !== id
+        );
+      });
+      backend.onBroadcast?.('competition_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Edit Staff Registration
+  if (method === 'PATCH') {
+    const staffPatchMatch = matchPath(pathname, '/api/admin/competition/staff/:id');
+    if (staffPatchMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = staffPatchMatch.id;
+      const updates = await readJsonBody<Partial<CompetitionStaffRegistration>>(req);
+      const out = await backend.mutate((db) => {
+        if (!db.competitionStaffRegistrations) db.competitionStaffRegistrations = [];
+        const rec = db.competitionStaffRegistrations.find((s) => s.id === id);
+        if (!rec) return null;
+        if (updates.fullName !== undefined && updates.fullName.trim())
+          rec.fullName = updates.fullName.trim();
+        if (updates.bloodGroup !== undefined) rec.bloodGroup = updates.bloodGroup.trim();
+        if (updates.guardianName !== undefined) rec.guardianName = updates.guardianName.trim();
+        if (updates.role !== undefined && updates.role.trim()) rec.role = updates.role.trim();
+        if (updates.assignedDuty !== undefined) rec.assignedDuty = updates.assignedDuty.trim();
+        if (updates.address !== undefined && updates.address.trim())
+          rec.address = updates.address.trim();
+        if (updates.mobile !== undefined) {
+          const m = sanitizeMobile(updates.mobile);
+          if (/^\d{10}$/.test(m) || m === '') rec.mobile = m;
+        }
+        if (updates.email !== undefined) rec.email = updates.email.trim().toLowerCase();
+        if (updates.status === 'ACTIVE' || updates.status === 'INACTIVE')
+          rec.status = updates.status;
+        rec.updatedAt = new Date().toISOString();
+        return rec;
+      });
+      if (!out) {
+        return jsonResponse({ error: 'Staff record not found.' }, 404);
+      }
+      backend.onBroadcast?.('competition_staff_updated');
+      return jsonResponse({ staff: out });
+    }
+  }
+
+  // Admin: Delete Staff Registration
+  if (method === 'DELETE') {
+    const staffDelMatch = matchPath(pathname, '/api/admin/competition/staff/:id');
+    if (staffDelMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = staffDelMatch.id;
+      await backend.mutate((db) => {
+        db.competitionStaffRegistrations = (db.competitionStaffRegistrations || []).filter(
+          (s) => s.id !== id
+        );
+      });
+      backend.onBroadcast?.('competition_staff_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Directly Add Staff Membership ID Card
+  if (method === 'POST' && pathname === '/api/admin/competition/staff') {
+    try {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const body = await readJsonBody<Partial<CompetitionStaffRegistration>>(req);
+      const fullName = String(body.fullName || '').trim();
+      const bloodGroup = String(body.bloodGroup || '').trim();
+      const role = String(body.role || '').trim();
+      const address = String(body.address || '').trim();
+      const photoUrl = String(body.photoUrl || '').trim();
+      const mobile = sanitizeMobile(body.mobile || '');
+
+      if (!fullName || fullName.length < 2) {
+        return jsonResponse({ error: 'सदस्य का नाम (Member Name) is required.' }, 400);
+      }
+      if (!bloodGroup) {
+        return jsonResponse({ error: 'ब्लड ग्रुप (Blood Group) is required.' }, 400);
+      }
+      if (!role) {
+        return jsonResponse({ error: 'पद (Designation) is required.' }, 400);
+      }
+      if (!address || address.length < 2) {
+        return jsonResponse({ error: 'पता (Address) is required.' }, 400);
+      }
+      if (!isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse({ error: 'पासपोर्ट साइज फोटो (Passport Photo) is required.' }, 400);
+      }
+
+      const currentYear = getIstDate().slice(0, 4);
+      const staff = await backend.mutate((db) => {
+        if (!db.competitionStaffRegistrations) db.competitionStaffRegistrations = [];
+        const yearPattern = new RegExp(`^SAC-${currentYear}-(\\d+)$`, 'i');
+        let maxSeq = 0;
+        for (const existing of db.competitionStaffRegistrations) {
+          const match = existing.staffId.match(yearPattern);
+          if (match) {
+            const num = Number(match[1]);
+            if (Number.isFinite(num) && num > maxSeq) maxSeq = num;
+          }
+        }
+        let seq = maxSeq + 1;
+        let staffId = `SAC-${currentYear}-${String(seq).padStart(3, '0')}`;
+        while (
+          db.competitionStaffRegistrations.some(
+            (s) => s.staffId.toUpperCase() === staffId.toUpperCase()
+          )
+        ) {
+          seq++;
+          staffId = `SAC-${currentYear}-${String(seq).padStart(3, '0')}`;
+        }
+
+        const item: CompetitionStaffRegistration = {
+          id: `STAFF-${Date.now()}-${randomHex(2).toUpperCase()}`,
+          staffId,
+          fullName,
+          bloodGroup,
+          role,
+          mobile: /^\d{10}$/.test(mobile) ? mobile : '',
+          address,
+          photoUrl,
+          status: 'ACTIVE',
+          createdAt: new Date().toISOString(),
+        };
+        db.competitionStaffRegistrations.unshift(item);
+        return item;
+      });
+
+      backend.onBroadcast?.('competition_staff_registered');
+      return jsonResponse({ staff }, 201);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to create staff ID.' },
+        500
+      );
+    }
+  }
+
+  // Admin: Reset Competition Season Records
+  if (method === 'POST' && pathname === '/api/admin/competition/reset') {
+    const authRes = await requireCafeSacAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<{ target?: string }>(req);
+    const target = String(body.target || '').trim();
+    if (target !== 'students' && target !== 'staff' && target !== 'both') {
+      return jsonResponse({ error: 'Specify target: students, staff, or both.' }, 400);
+    }
+    const result = await backend.mutate((db) => {
+      const removedStudents =
+        target === 'students' || target === 'both'
+          ? (db.competitionRegistrations || []).length
+          : 0;
+      const removedStaff =
+        target === 'staff' || target === 'both'
+          ? (db.competitionStaffRegistrations || []).length
+          : 0;
+
+      if (!db.cafeSettings) {
+        db.cafeSettings = defaultCyberCafeSettings();
+      }
+      if (target === 'students' || target === 'both') {
+        db.competitionRegistrations = [];
+        db.competitionCounter = Math.max(1001, db.cafeSettings.competitionRollStart || 1001);
+        db.cafeSettings.competitionResetEpoch = String(Date.now());
+      }
+      if (target === 'staff' || target === 'both') {
+        db.competitionStaffRegistrations = [];
+        db.competitionStaffCounter = 101;
+      }
+      if (target === 'both') {
+        db.staffPortalSessions = [];
+      }
+      return {
+        removedStudents,
+        removedStaff,
+        resetEpoch: db.cafeSettings.competitionResetEpoch || '1',
+      };
+    });
+
+    backend.onBroadcast?.('competition_reset');
+    return jsonResponse({ ok: true, ...result });
+  }
+
+  // Admin: Update & Rotate Staff Portal Access Credentials
+  if (method === 'PUT' && pathname === '/api/admin/competition/staff-access') {
+    const authRes = await requireCafeSacAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    const body = await readJsonBody<{ accessId?: string; newPassword?: string }>(req);
+    const accessId = String(body.accessId || '').trim().toUpperCase();
+    const newPassword = String(body.newPassword || '').trim();
+
+    if (!accessId || !/^[A-Z0-9_-]{5,32}$/.test(accessId)) {
+      return jsonResponse(
+        {
+          error:
+            'Staff Access ID must be 5–32 characters using letters, numbers, hyphens (-), or underscores (_).',
+        },
+        400
+      );
+    }
+    if (!newPassword || newPassword.length < 6 || newPassword.length > 64) {
+      return jsonResponse({ error: 'Staff Access Password must be 6–64 characters.' }, 400);
+    }
+
+    const updatedAt = new Date().toISOString();
+    const passwordHash = await hashPassword(newPassword);
+    await backend.mutate((db) => {
+      db.staffPortalAccess = {
+        accessId,
+        passwordHash,
+        updatedAt,
+      };
+      db.staffPortalSessions = [];
+    });
+
+    backend.onBroadcast?.('competition_staff_access_updated');
+    return jsonResponse({
+      staffPortalAccessInfo: {
+        accessId,
+        updatedAt,
+      },
+    });
+  }
+
+  // Admin: Update Cyber Cafe Inquiry
+  if (method === 'PATCH') {
+    const inqMatch = matchPath(pathname, '/api/admin/cyber-cafe/inquiries/:id');
+    if (inqMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = inqMatch.id;
+      const body = await readJsonBody<{ status?: string }>(req);
+      const status = body.status === 'COMPLETED' ? 'COMPLETED' : 'PENDING';
+      const out = await backend.mutate((db) => {
+        const item = (db.cafeInquiries || []).find((i) => i.id === id);
+        if (!item) return null;
+        item.status = status;
+        return item;
+      });
+      if (!out) {
+        return jsonResponse({ error: 'Inquiry not found.' }, 404);
+      }
+      backend.onBroadcast?.('cafe_inquiry_updated');
+      return jsonResponse({ inquiry: out });
+    }
+  }
+
+  // Admin: Delete Cyber Cafe Inquiry
+  if (method === 'DELETE') {
+    const inqDelMatch = matchPath(pathname, '/api/admin/cyber-cafe/inquiries/:id');
+    if (inqDelMatch) {
+      const authRes = await requireCafeSacAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const id = inqDelMatch.id;
+      await backend.mutate((db) => {
+        db.cafeInquiries = (db.cafeInquiries || []).filter((i) => i.id !== id);
+      });
+      backend.onBroadcast?.('cafe_inquiry_deleted');
+      return jsonResponse({ ok: true });
+    }
+  }
+
+  // Admin: Reset Slate
+  if (method === 'POST' && pathname === '/api/admin/maintenance/reset-slate') {
+    const authRes = await requireLibraryAdmin(req, backend);
+    if (authRes.errorResponse) return authRes.errorResponse;
+    await backend.mutate((db) => {
+      db.users = db.users.filter((u) => u.role === 'admin');
+      db.seatLocks = [];
+      db.registrationRequests = [];
+      db.payments = [];
+      db.attendance = [];
+      db.complaints = [];
+      db.announcements = [];
+      db.passwordRequests = [];
+      db.sessions = db.sessions.filter((s) => s.role === 'admin');
+      db.receiptCounter = 1001;
+    });
+    backend.onBroadcast?.('database_reset');
+    return jsonResponse({ ok: true });
+  }
+
+  return jsonResponse({ error: 'API endpoint not found.' }, 404);
+}

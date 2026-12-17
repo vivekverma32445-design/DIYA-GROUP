@@ -1,0 +1,338 @@
+import React, { useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  FileCheck2,
+  Globe,
+  Loader2,
+  MessageCircle,
+  Moon,
+  Printer,
+  Send,
+  Sun,
+} from 'lucide-react';
+import { apiRequest, buildWhatsAppUrl } from '../lib/api';
+import type {
+  CyberCafeInquiry,
+  CyberCafeSettings,
+  LibrarySettings,
+} from '../types';
+import { CYBER_CAFE_LOGO_URL } from './BrandLogo';
+
+interface CyberCafePortalProps {
+  settings: LibrarySettings;
+  cafeSettings: CyberCafeSettings;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onBack: () => void;
+}
+
+const SERVICE_GROUPS = [
+  {
+    title: 'Online Forms & Admit Cards',
+    icon: Globe,
+    accent: 'bg-blue-50 text-[#1D4ED8] dark:bg-blue-950/60 dark:text-blue-400',
+    items: [
+      'Govt Job Forms (SSC, Railway, UP Police, Agniveer)',
+      'Entrance Exams (NEET, JEE, CUET, Polytechnic)',
+      'School / College Admissions & Scholarship Forms',
+      'Instant Admit Card & Result Printouts',
+    ],
+  },
+  {
+    title: 'Citizen & E-District Services',
+    icon: FileCheck2,
+    accent: 'bg-emerald-50 text-[#0B4F28] dark:bg-emerald-950/60 dark:text-emerald-400',
+    items: [
+      'New / Correction PAN Card & Passport Applications',
+      'Income, Caste & Domicile (Niwas) Certificates',
+      'Aadhaar PVC / Print & Voter ID Services',
+      'PM Kisan, Ration Card & Banking Form Assistance',
+    ],
+  },
+  {
+    title: 'Printing & Documentation',
+    icon: Printer,
+    accent: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400',
+    items: [
+      'High-Speed Color & B/W Laser Printing',
+      'Photocopy, Document Scanning & PDF Merge',
+      'ID Card & Document Lamination',
+      'Project Report & Notes Spiral Binding',
+    ],
+  },
+];
+
+export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
+  settings,
+  cafeSettings,
+  theme,
+  onToggleTheme,
+  onBack,
+}) => {
+  const [inqName, setInqName] = useState('');
+  const [inqMobile, setInqMobile] = useState('');
+  const [inqCategory, setInqCategory] = useState('Online Govt / Exam Form');
+  const [inqDetails, setInqDetails] = useState('');
+  const [inqLoading, setInqLoading] = useState(false);
+  const [inqError, setInqError] = useState('');
+  const [inqSuccess, setInqSuccess] = useState<CyberCafeInquiry | null>(null);
+
+  const handleInquirySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInqError('');
+    setInqSuccess(null);
+    setInqLoading(true);
+    try {
+      const res = await apiRequest<{ inquiry: CyberCafeInquiry }>('/api/cyber-cafe/inquiries', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerName: inqName,
+          mobile: inqMobile,
+          serviceCategory: inqCategory,
+          details: inqDetails,
+        }),
+      });
+      setInqSuccess(res.inquiry);
+      setInqName('');
+      setInqMobile('');
+      setInqDetails('');
+    } catch (err) {
+      setInqError(err instanceof Error ? err.message : 'Unable to send inquiry.');
+    } finally {
+      setInqLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100">
+      {/* Header */}
+      <header className="w-full border-b border-[#DCE8DF] dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+              aria-label="Back"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <img
+              src={CYBER_CAFE_LOGO_URL}
+              alt={cafeSettings.cafeName}
+              className="w-9 h-9 rounded-xl object-contain bg-white border border-blue-200 p-0.5 shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="font-display text-sm sm:text-base font-extrabold tracking-tight text-[#0F2C5C] dark:text-white block truncate">
+                {cafeSettings.cafeName}
+              </span>
+              <span className="text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 block truncate">
+                {cafeSettings.cafeTagline} · DIYA&apos;S GROUP
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={
+                cafeSettings.whatsappLink ||
+                buildWhatsAppUrl(
+                  settings.primaryMobile,
+                  `Hello ${cafeSettings.cafeName}, I need assistance with an online form or citizen service.`
+                )
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold transition-colors"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">WhatsApp Desk</span>
+            </a>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+        {/* Hero Intro Card */}
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-blue-200/80 dark:border-slate-800 p-6 sm:p-8 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="flex items-start gap-4">
+            <img
+              src={CYBER_CAFE_LOGO_URL}
+              alt={cafeSettings.cafeName}
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-contain bg-white border border-blue-200 p-1 shrink-0"
+            />
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                {cafeSettings.cafeName}
+              </h1>
+              <p className="text-xs sm:text-sm font-bold text-[#1D4ED8] dark:text-blue-400 mt-0.5">
+                {cafeSettings.cafeTagline} · सभी डिजिटल एवं ऑनलाइन सेवाएं एक स्थान पर
+              </p>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-2 max-w-2xl">
+                Fast, reliable, and error-free online form filling, government certificates, printing, and citizen services near Bhaduara Petrol Pump, Ghazipur.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-mono-num text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#0F2C5C] dark:text-blue-400" />
+                  {cafeSettings.cafeHours}
+                </span>
+                <span>· Desk: {settings.primaryMobile}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Services Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {SERVICE_GROUPS.map((grp) => {
+            const Icon = grp.icon;
+            return (
+              <div
+                key={grp.title}
+                className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${grp.accent}`}>
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                    {grp.title}
+                  </h2>
+                </div>
+                <ul className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                  {grp.items.map((it) => (
+                    <li key={it} className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{it}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Online Service Request / Inquiry Form */}
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-xs">
+          <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
+            Request an Online Service
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Book a service request online before visiting — our Cyber Cafe desk will contact you promptly.
+          </p>
+
+          <form onSubmit={handleInquirySubmit} className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Your Full Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={inqName}
+                onChange={(e) => setInqName(e.target.value)}
+                placeholder="Enter full name"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Mobile / WhatsApp Number (10 digits) *
+              </label>
+              <input
+                type="tel"
+                required
+                maxLength={10}
+                value={inqMobile}
+                onChange={(e) => setInqMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="9876543210"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Service Category *
+              </label>
+              <select
+                value={inqCategory}
+                onChange={(e) => setInqCategory(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
+              >
+                <option>Online Govt / Exam Form</option>
+                <option>PAN / Passport / E-District Certificate</option>
+                <option>Color / B&amp;W Printing &amp; Binding</option>
+                <option>Scholarship / College Admission</option>
+                <option>Other Digital Service</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                Work / Form Details *
+              </label>
+              <input
+                type="text"
+                required
+                value={inqDetails}
+                onChange={(e) => setInqDetails(e.target.value)}
+                placeholder="e.g., SSC Form fill-up or Income Certificate renewal"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
+              />
+            </div>
+
+            {inqError && (
+              <div className="md:col-span-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
+                {inqError}
+              </div>
+            )}
+
+            {inqSuccess && (
+              <div className="md:col-span-2 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+                    Inquiry Submitted ({inqSuccess.id})
+                  </p>
+                  <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                    We received your request for {inqSuccess.serviceCategory}.
+                  </p>
+                </div>
+                <a
+                  href={buildWhatsAppUrl(
+                    settings.primaryMobile,
+                    `Hello ${cafeSettings.cafeName}, I submitted an online inquiry (${inqSuccess.id}):\nName: ${inqSuccess.customerName}\nService: ${inqSuccess.serviceCategory}\nDetails: ${inqSuccess.details}`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A34A] text-white text-xs font-semibold"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  Send on WhatsApp
+                </a>
+              </div>
+            )}
+
+            <div className="md:col-span-2 flex justify-end">
+              <button
+                type="submit"
+                disabled={inqLoading}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {inqLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Submit Service Request
+              </button>
+            </div>
+          </form>
+        </div>
+      </main>
+    </div>
+  );
+};

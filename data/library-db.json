@@ -15,6 +15,44 @@
     "customLogoUrl": null,
     "facilityCardUrl": null
   },
+  "cafeSettings": {
+    "cafeName": "Diya's Cyber Cafe",
+    "cafeTagline": "Your Digital Service Partner",
+    "cafeEmail": "contact@diyasgroup.in",
+    "cafeHours": "08:00 AM – 08:00 PM (All Days)",
+    "libraryHoursDisplay": "04:00 AM – 10:00 PM (24/7 Desk Support)",
+    "googleMapUrl": "https://maps.google.com/?q=Bhaduara+Ghazipur+Uttar+Pradesh",
+    "whatsappLink": "https://wa.me/919161417198",
+    "facebookLink": "",
+    "instagramLink": "",
+    "telegramLink": "",
+    "competitionTitle": "Subject Knowledge & General Knowledge Competition — Deokali",
+    "competitionExamDate": "2026-05-15",
+    "competitionReportingTime": "09:00 AM",
+    "competitionExamTiming": "10:00 AM – 12:00 PM",
+    "competitionExamCenter": "COMPOSITE VIDYALAYA DEOKALI",
+    "competitionAdmitCardsLive": false,
+    "competitionFeeEnabled": false,
+    "competitionFeeAmount": 0,
+    "competitionSubjects": "GK / GS · Science · Mathematics",
+    "competitionStudentFormOpen": true,
+    "competitionStaffFormOpen": true,
+    "competitionStudentClosedNote": "Student competition form filling is currently closed by Administration. Please check back once Admin opens registration.",
+    "competitionStaffClosedNote": "Staff registration & ID card portal is currently closed by Administration.",
+    "competitionHeading": "SAC DEOKALI",
+    "competitionYear": "2026",
+    "competitionBannerSub": "शाखा अशोक विहार देवकली",
+    "competitionFormStartAt": "2026-09-15T17:00",
+    "competitionFormEndAt": "2026-10-15T23:59",
+    "competitionAutoScheduleEnforce": false,
+    "competitionIntroNotes": "सम्राट अशोक क्लब देवकली द्वारा धम्म विजय दिवस के पावन अवसर पर हर वर्ष की भांति इस वर्ष भी विषय ज्ञान एवं सामान्य ज्ञान प्रतियोगिता का आयोजन किया जाएगा।\nयह प्रतियोगिता पूर्णतया निःशुल्क है।\nसभी विद्यार्थी अपनी सही व स्पष्ट जानकारी ही दर्ज करें।",
+    "competitionTerms": "विद्यार्थी अपने साथ कार्डबोर्ड एवं बाल पेन (नीला या काला) लेकर आयें।\nविद्यार्थी को अपने विद्यालय का ID Card या Previous Year Result या Fee Card/Receipt लाना अनिवार्य है।\nAdmit Card विद्यार्थी को परीक्षा केंद्र पर दिया जाएगा (प्रातः 7:00 से 8:30 बजे तक)।\nकक्षा 6 से 12 तक की परीक्षा OMR SHEET पर ली जाएगी व प्रत्येक सही उत्तर पर 1 अंक दिया जाएगा तथा गलत उत्तर पर 1/5 अंक काटा जाएगा।\nविद्यार्थी द्वारा दी गई जानकारी गलत पाए जाने पर उसकी पात्रता रद्द कर दी जाएगी।\nफॉर्म से संबंधित किसी भी जानकारी के लिए हेल्पलाइन: 9278043563, 9278143563, 9278243563, 7460071563 पर कॉल करें।",
+    "competitionPhotoInstruction": "आप के द्वारा UPLOAD की गई PHOTO साफ-सुथरा व CROP की गई होनी चाहिए। (अन्यथा आपकी पात्रता रद्द की जा सकती है।) दिए गए PHOTO SAMPLE के अनुसार ही विद्यार्थी अपना फोटो UPLOAD करेंगे।",
+    "competitionSchoolIdInstruction": "ADHAR CARD ONLY FOR COMPOSITE VIDYALAYA / आधार कार्ड केवल कॉम्पोजिट विद्यालय के विद्यार्थियों के लिए मान्य है। जिस पर आपका नाम, पिता का नाम व Class लिखा गया हो तथा जिसे आपके विद्यालय द्वारा जारी किया गया हो।",
+    "competitionResultInstruction": "अपनी पिछली कक्षा के Result या वर्तमान कक्षा की Fee Report की साफ-सुथरा व CROP की गई फोटो / PDF UPLOAD करें।",
+    "competitionAdmitInstructions": "परीक्षार्थी अपने साथ अपना पहचान पत्र (ID CARD/FEE RECEIPT) अवश्य साथ लेकर आयें।\nपरीक्षार्थी केवल बॉल पेन (काला/नीला) का प्रयोग करें।\nपरीक्षार्थी अपने साथ मोबाईल/कैलकुलेटर अथवा कोई भी निषिद्ध वस्तुएँ साथ लेकर परीक्षा हाल में न बैठें।\nपरीक्षार्थी, OMR SHEET/उत्तर पुस्तिका पर ROLL NO. व CLASS के अलावा कोई भी पहचान अंकित न करें। ऐसा पाए जाने पर आपका उत्तर पुस्तिका मान्य नहीं होगी।",
+    "competitionRollStart": 1001
+  },
   "shifts": [
     {
       "id": "shift_1",
@@ -73,6 +111,21 @@
     }
   ],
   "receiptCounter": 1003,
+  "competitionCounter": 1002,
+  "competitionStaffCounter": 101,
+  "staffPortalAccess": {
+    "accessId": "SAC-STAFF-2026",
+    "passwordHash": "66d1125783d62b528fe9f468f437aa66:ff8b180ae4e2a08a60e631ae26d7aa0a945bb5583cb10748f994ee4cb35d5ab16f1639109eb03681a5acf7dd087744cc1af7a05d38150b483a58e43bb9826d36",
+    "updatedAt": "2026-12-14T11:47:32.437Z"
+  },
+  "staffPortalSessions": [
+    {
+      "token": "b30bedab7f6566b65b0a59a404c0691105552803f9bd3b9983902d2819b640f3",
+      "accessId": "SAC-STAFF-2026",
+      "createdAt": "2026-12-15T08:54:10.364Z",
+      "expiresAt": "2026-12-15T20:54:10.364Z"
+    }
+  ],
   "users": [
     {
       "id": "ADMIN-01",
@@ -92,7 +145,8 @@
       "membershipStartDate": "2026-12-11",
       "membershipExpiryDate": null,
       "declineReason": null,
-      "createdAt": "2026-12-11T08:01:21.273Z"
+      "createdAt": "2026-12-11T08:01:21.273Z",
+      "adminPanel": "library"
     },
     {
       "id": "VDL-2026-1001",
@@ -106,7 +160,7 @@
       "photoUrl": null,
       "aadhaarUrl": null,
       "membershipStatus": "ACTIVE",
-      "seatNumber": 4,
+      "seatNumber": 44,
       "shiftId": "shift_1",
       "planDuration": 1,
       "membershipStartDate": "2026-12-11",
@@ -128,7 +182,7 @@
       "photoUrl": null,
       "aadhaarUrl": null,
       "membershipStatus": "ACTIVE",
-      "seatNumber": 42,
+      "seatNumber": 4,
       "shiftId": "full_shift",
       "planDuration": 3,
       "membershipStartDate": "2026-12-10",
@@ -150,7 +204,7 @@
       "photoUrl": null,
       "aadhaarUrl": null,
       "membershipStatus": "EXPIRED",
-      "seatNumber": 12,
+      "seatNumber": 52,
       "shiftId": "shift_2",
       "planDuration": 1,
       "membershipStartDate": "2026-11-09",
@@ -159,6 +213,27 @@
       "createdAt": "2026-11-06T08:01:21.409Z",
       "aadhaarNumber": "551290346190",
       "address": "Bhaduara, Ghazipur (UP)"
+    },
+    {
+      "id": "ADMIN-CAFE-01",
+      "role": "admin",
+      "adminPanel": "cyber-sac",
+      "fullName": "Cyber Cafe & SAC Administrator",
+      "fatherName": "DIYA'S GROUP Desk",
+      "gender": "Male",
+      "email": "cafeadmin@diyasgroup.in",
+      "mobile": "9161417198",
+      "passwordHash": "45f40f7c80041ad32d7fb02cbae1fe3d:06595596aeaeff3d406796cf47a969719b1441acc7b2d9070c8a06e3507484f38fe1d914c1b132b29e8cee0297df093e485ffa218b163142324c7787ac970ee6",
+      "photoUrl": null,
+      "aadhaarUrl": null,
+      "membershipStatus": "ACTIVE",
+      "seatNumber": null,
+      "shiftId": null,
+      "planDuration": null,
+      "membershipStartDate": "2026-12-15",
+      "membershipExpiryDate": null,
+      "declineReason": null,
+      "createdAt": "2026-12-15T16:42:50.674Z"
     }
   ],
   "seatLocks": [],
@@ -173,7 +248,7 @@
       "mobile": "9876543210",
       "shiftId": "shift_1",
       "shiftName": "Morning Shift",
-      "seatNumber": 4,
+      "seatNumber": 44,
       "planDuration": 1,
       "amount": 500,
       "method": "UPI",
@@ -196,7 +271,7 @@
       "mobile": "9876543211",
       "shiftId": "full_shift",
       "shiftName": "Full Day Access",
-      "seatNumber": 42,
+      "seatNumber": 4,
       "planDuration": 3,
       "amount": 2249,
       "method": "CASH",
@@ -217,7 +292,7 @@
       "studentId": "VDL-2026-1001",
       "studentName": "Aarav Kushwaha",
       "mobile": "9876543210",
-      "seatNumber": 4,
+      "seatNumber": 44,
       "shiftId": "shift_1",
       "shiftName": "Morning Shift",
       "date": "2026-12-10",
@@ -231,7 +306,7 @@
       "studentId": "VDL-2026-1001",
       "studentName": "Aarav Kushwaha",
       "mobile": "9876543210",
-      "seatNumber": 4,
+      "seatNumber": 44,
       "shiftId": "shift_1",
       "shiftName": "Morning Shift",
       "date": "2026-12-09",
@@ -260,10 +335,26 @@
       "createdAt": "2026-12-11T08:02:32.976Z"
     },
     {
-      "token": "d656fb5f4fab59a75ba3f559793d7bd16a7b67d6f91d8ff5d993a442230ee755",
+      "token": "0fcf27317accc4b959bcb984cb3dd963824e1b8a10bfb2ff18c1ec5a7cd85ad3",
       "userId": "ADMIN-01",
       "role": "admin",
-      "createdAt": "2026-12-13T08:55:12.977Z"
+      "createdAt": "2026-12-14T08:42:22.183Z"
+    },
+    {
+      "token": "f90a751163ee1457c4ec47a3a93209fca0b6ee04d7b104c2c46f7e4b78d10f7b",
+      "userId": "ADMIN-01",
+      "role": "admin",
+      "createdAt": "2026-12-13T13:26:50.618Z"
+    },
+    {
+      "token": "7e4bfeb23e074ee9447b49b3bdbc2c920342f166d5603ae80a841584f6ac4e41",
+      "userId": "ADMIN-CAFE-01",
+      "role": "admin",
+      "adminPanel": "cyber-sac",
+      "createdAt": "2026-12-15T16:42:58.831Z"
     }
-  ]
+  ],
+  "competitionRegistrations": [],
+  "competitionStaffRegistrations": [],
+  "cafeInquiries": []
 }

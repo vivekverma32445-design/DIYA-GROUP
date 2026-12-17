@@ -3,45 +3,34 @@ import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type {
   Announcement,
   AttendanceRecord,
+  CompetitionRegistration,
+  CompetitionStaffRegistration,
   Complaint,
+  CyberCafeInquiry,
+  CyberCafeSettings,
   LibrarySettings,
-  PasswordRequest,
   PaymentRecord,
-  PublicUser,
   RegistrationRequest,
   SeatLock,
   Shift,
 } from '../src/types.ts';
+import type {
+  DatabaseState,
+  SessionRecord,
+  StaffPortalAccessConfig,
+  StaffPortalSession,
+  StoredPasswordRequest,
+  StoredUser,
+} from './dbTypes.ts';
 
-export interface StoredUser extends PublicUser {
-  passwordHash: string;
-}
-
-export interface StoredPasswordRequest extends PasswordRequest {
-  newPasswordHash: string;
-}
-
-export interface SessionRecord {
-  token: string;
-  userId: string;
-  role: 'student' | 'admin';
-  createdAt: string;
-}
-
-export interface DatabaseState {
-  settings: LibrarySettings;
-  shifts: Shift[];
-  users: StoredUser[];
-  seatLocks: SeatLock[];
-  registrationRequests: RegistrationRequest[];
-  payments: PaymentRecord[];
-  attendance: AttendanceRecord[];
-  complaints: Complaint[];
-  announcements: Announcement[];
-  passwordRequests: StoredPasswordRequest[];
-  sessions: SessionRecord[];
-  receiptCounter: number;
-}
+export type {
+  DatabaseState,
+  SessionRecord,
+  StaffPortalAccessConfig,
+  StaffPortalSession,
+  StoredPasswordRequest,
+  StoredUser,
+};
 
 interface ParsedServiceAccount {
   projectId: string;
@@ -62,6 +51,9 @@ const COLLECTIONS = {
   announcements: 'vdl_announcements',
   passwordRequests: 'vdl_password_requests',
   sessions: 'vdl_sessions',
+  competitionRegistrations: 'vdl_competition_registrations',
+  competitionStaffRegistrations: 'vdl_competition_staff_registrations',
+  cafeInquiries: 'vdl_cafe_inquiries',
 } as const;
 
 let firestoreInstance: Firestore | null = null;
@@ -174,8 +166,13 @@ function buildDesiredDocMap(state: DatabaseState): Map<string, Record<string, un
 
   map.set(`${META_COLLECTION}/${META_DOC_ID}`, {
     settings: state.settings,
+    cafeSettings: state.cafeSettings,
     shifts: state.shifts,
     receiptCounter: state.receiptCounter,
+    competitionCounter: state.competitionCounter ?? 1001,
+    competitionStaffCounter: state.competitionStaffCounter ?? 101,
+    staffPortalAccess: state.staffPortalAccess ?? null,
+    staffPortalSessions: (state.staffPortalSessions || []).slice(-40),
     updatedAt: new Date().toISOString(),
   });
 
@@ -207,6 +204,15 @@ function buildDesiredDocMap(state: DatabaseState): Map<string, Record<string, un
   for (const s of state.sessions) {
     map.set(`${COLLECTIONS.sessions}/${s.token}`, { ...s });
   }
+  for (const comp of state.competitionRegistrations || []) {
+    map.set(`${COLLECTIONS.competitionRegistrations}/${comp.id}`, { ...comp });
+  }
+  for (const stf of state.competitionStaffRegistrations || []) {
+    map.set(`${COLLECTIONS.competitionStaffRegistrations}/${stf.id}`, { ...stf });
+  }
+  for (const inq of state.cafeInquiries || []) {
+    map.set(`${COLLECTIONS.cafeInquiries}/${inq.id}`, { ...inq });
+  }
 
   return map;
 }
@@ -222,8 +228,13 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
 
   const meta = metaSnap.data() as {
     settings: LibrarySettings;
+    cafeSettings?: CyberCafeSettings;
     shifts: Shift[];
     receiptCounter: number;
+    competitionCounter?: number;
+    competitionStaffCounter?: number;
+    staffPortalAccess?: StaffPortalAccessConfig | null;
+    staffPortalSessions?: StaffPortalSession[];
   };
 
   const [
@@ -236,6 +247,9 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
     annSnap,
     prSnap,
     sessSnap,
+    compRegSnap,
+    compStaffSnap,
+    cafeInqSnap,
   ] = await Promise.all([
     db.collection(COLLECTIONS.users).get(),
     db.collection(COLLECTIONS.seatLocks).get(),
@@ -246,6 +260,9 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
     db.collection(COLLECTIONS.announcements).get(),
     db.collection(COLLECTIONS.passwordRequests).get(),
     db.collection(COLLECTIONS.sessions).get(),
+    db.collection(COLLECTIONS.competitionRegistrations).get(),
+    db.collection(COLLECTIONS.competitionStaffRegistrations).get(),
+    db.collection(COLLECTIONS.cafeInquiries).get(),
   ]);
 
   const sortDescByCreatedAt = <T extends { createdAt?: string }>(items: T[]): T[] =>
@@ -253,8 +270,13 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
 
   const state: DatabaseState = {
     settings: meta.settings,
+    cafeSettings: meta.cafeSettings,
     shifts: meta.shifts || [],
     receiptCounter: Number(meta.receiptCounter || 1001),
+    competitionCounter: Number(meta.competitionCounter || 1001),
+    competitionStaffCounter: Number(meta.competitionStaffCounter || 101),
+    staffPortalAccess: meta.staffPortalAccess || undefined,
+    staffPortalSessions: Array.isArray(meta.staffPortalSessions) ? meta.staffPortalSessions : [],
     users: usersSnap.docs.map((d) => d.data() as StoredUser),
     seatLocks: locksSnap.docs.map((d) => d.data() as SeatLock),
     registrationRequests: sortDescByCreatedAt(
@@ -270,6 +292,15 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
       prSnap.docs.map((d) => d.data() as StoredPasswordRequest)
     ),
     sessions: sessSnap.docs.map((d) => d.data() as SessionRecord),
+    competitionRegistrations: sortDescByCreatedAt(
+      compRegSnap.docs.map((d) => d.data() as CompetitionRegistration)
+    ),
+    competitionStaffRegistrations: sortDescByCreatedAt(
+      compStaffSnap.docs.map((d) => d.data() as CompetitionStaffRegistration)
+    ),
+    cafeInquiries: sortDescByCreatedAt(
+      cafeInqSnap.docs.map((d) => d.data() as CyberCafeInquiry)
+    ),
   };
 
   lastSyncedDocs.clear();
@@ -316,7 +347,22 @@ async function performFirestoreSync(state: DatabaseState): Promise<void> {
         batch.delete(ref);
       }
     }
-    await batch.commit();
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await batch.commit();
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+    }
+    if (lastErr) {
+      throw lastErr;
+    }
 
     for (const op of chunk) {
       if (op.type === 'set' && op.serialized !== undefined) {

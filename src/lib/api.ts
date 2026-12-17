@@ -55,47 +55,257 @@ export async function apiRequest<T>(
   return data as T;
 }
 
+export function subscribeLiveSync(onChange: () => void, intervalMs: number = 15000): () => void {
+  let stopped = false;
+  let inFlight = false;
+  let lastVersion: string | null = null;
+
+  const checkVersion = async () => {
+    if (stopped || inFlight) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    inFlight = true;
+    try {
+      const res = await fetch('/api/sync-version', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as { version?: string } | null;
+      const nextVersion = typeof data?.version === 'string' ? data.version : null;
+      if (!nextVersion) return;
+      if (lastVersion === null) {
+        lastVersion = nextVersion;
+      } else if (nextVersion !== lastVersion) {
+        lastVersion = nextVersion;
+        if (!stopped) onChange();
+      }
+    } catch {
+      // Ignore transient network errors during background sync
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  const initTimer = window.setTimeout(() => {
+    void checkVersion();
+  }, 1500);
+  const pollTimer = window.setInterval(() => {
+    void checkVersion();
+  }, intervalMs);
+
+  const handleResume = () => {
+    if (document.visibilityState === 'visible') {
+      void checkVersion();
+    }
+  };
+  document.addEventListener('visibilitychange', handleResume);
+  window.addEventListener('pageshow', handleResume);
+
+  return () => {
+    stopped = true;
+    window.clearTimeout(initTimer);
+    window.clearInterval(pollTimer);
+    document.removeEventListener('visibilitychange', handleResume);
+    window.removeEventListener('pageshow', handleResume);
+  };
+}
+
+interface ImageCompressionProfile {
+  maxDim: number;
+  minDim: number;
+  targetBytes: number;
+}
+
+function getCompressionProfile(prefix: string, requestedMaxWidth: number): ImageCompressionProfile {
+  const key = String(prefix || '').toLowerCase();
+  if (key.includes('sign')) {
+    return {
+      maxDim: Math.min(requestedMaxWidth, 480),
+      minDim: 280,
+      targetBytes: 25 * 1024,
+    };
+  }
+  if (key === 'photo' || key === 'avatar' || key.includes('comp-photo') || key.includes('staff-photo')) {
+    return {
+      maxDim: Math.min(requestedMaxWidth, 620),
+      minDim: 340,
+      targetBytes: 42 * 1024,
+    };
+  }
+  if (
+    key === 'af' ||
+    key === 'ab' ||
+    key === 'pay' ||
+    key === 'cmp' ||
+    key.includes('idcard') ||
+    key.includes('result') ||
+    key.includes('pay')
+  ) {
+    return {
+      maxDim: Math.min(requestedMaxWidth, 960),
+      minDim: 600,
+      targetBytes: 68 * 1024,
+    };
+  }
+  return {
+    maxDim: Math.min(requestedMaxWidth, 1100),
+    minDim: 680,
+    targetBytes: 85 * 1024,
+  };
+}
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to encode compressed image.'));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function loadImageFromFile(file: File): Promise<{ img: HTMLImageElement; cleanup: () => void }> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ img, cleanup: () => URL.revokeObjectURL(objectUrl) });
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Unsupported or unreadable image file.'));
+      reader.onload = () => {
+        const fallbackImg = new Image();
+        fallbackImg.onload = () => resolve({ img: fallbackImg, cleanup: () => {} });
+        fallbackImg.onerror = () => reject(new Error('Unsupported image format. Please choose JPG, PNG, or WEBP.'));
+        fallbackImg.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function compressImageFileToDataUrl(file: File, prefix: string, maxWidth: number): Promise<string> {
+  if (file.type === 'image/svg+xml') {
+    if (file.size > 120 * 1024) {
+      throw new Error('SVG file exceeds 120 KB limit.');
+    }
+    return await blobToDataUrl(file);
+  }
+
+  const profile = getCompressionProfile(prefix, maxWidth);
+  const { img, cleanup } = await loadImageFromFile(file);
+
+  try {
+    const srcW = img.naturalWidth || img.width || 1;
+    const srcH = img.naturalHeight || img.height || 1;
+    const largestSide = Math.max(srcW, srcH);
+    let currentScale = largestSide > profile.maxDim ? profile.maxDim / largestSide : 1;
+
+    let bestBlob: Blob | null = null;
+    const qualities = [0.78, 0.70, 0.62, 0.54, 0.46, 0.40];
+
+    for (let dimPass = 0; dimPass < 3; dimPass++) {
+      const w = Math.max(1, Math.round(srcW * currentScale));
+      const h = Math.max(1, Math.round(srcH * currentScale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Unable to initialize image compressor on this browser.');
+      }
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, h);
+
+      for (const q of qualities) {
+        const blob = await canvasToJpegBlob(canvas, q);
+        if (!blob) continue;
+        if (!bestBlob || blob.size < bestBlob.size) {
+          bestBlob = blob;
+        }
+        if (blob.size <= profile.targetBytes) {
+          return await blobToDataUrl(blob);
+        }
+      }
+
+      const nextLargest = Math.round(largestSide * currentScale * 0.82);
+      if (nextLargest < profile.minDim) break;
+      currentScale *= 0.82;
+    }
+
+    if (bestBlob) {
+      return await blobToDataUrl(bestBlob);
+    }
+    throw new Error('Could not compress image cleanly. Please try another JPG or PNG image.');
+  } finally {
+    cleanup();
+  }
+}
+
 export async function compressAndUploadImage(
   file: File,
   prefix: string,
-  maxWidth: number = 1280
+  maxWidth: number = 1100,
+  endpoint: '/api/upload' | '/api/public/upload' = '/api/upload'
 ): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file.'));
-    reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      if (file.type === 'image/svg+xml') {
-        resolve(rawUrl);
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => resolve(rawUrl);
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const w = Math.round(img.width * scale);
-        const h = Math.round(img.height * scale);
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawUrl);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-  });
+  if (file.type === 'application/pdf') {
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('PDF file exceeds 10 MB limit.');
+    }
+    const pdfDataUrl = await blobToDataUrl(file);
+    const uploaded = await apiRequest<{ url: string }>(endpoint, {
+      method: 'POST',
+      body: JSON.stringify({ dataUrl: pdfDataUrl, prefix }),
+    });
+    return uploaded.url;
+  }
 
-  const uploaded = await apiRequest<{ url: string }>('/api/upload', {
+  if (file.type && !file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (JPG, PNG, WEBP) or PDF.');
+  }
+
+  const dataUrl = await compressImageFileToDataUrl(file, prefix, maxWidth);
+
+  const uploaded = await apiRequest<{ url: string }>(endpoint, {
     method: 'POST',
     body: JSON.stringify({ dataUrl, prefix }),
   });
   return uploaded.url;
+}
+
+export function formatCompetitionScheduleDisplay(dateTimeStr: string | undefined): string {
+  if (!dateTimeStr) return '—';
+  const trimmed = dateTimeStr.trim();
+  if (!trimmed) return '—';
+  try {
+    const iso = trimmed.length === 16 ? `${trimmed}:00+05:30` : trimmed.length === 10 ? `${trimmed}T00:00:00+05:30` : trimmed;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return trimmed;
+    const datePart = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+    }).format(d);
+    if (trimmed.length <= 10) return datePart;
+    const timePart = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    })
+      .format(d)
+      .toUpperCase();
+    return `${datePart} (${timePart})`;
+  } catch {
+    return trimmed;
+  }
 }
 
 export function formatDuration(totalMinutes: number | null | undefined): string {
@@ -278,7 +488,7 @@ export function formatMaskedAadhaar(
     const maskLen = Math.max(5, digits.length - 4);
     return `${'x'.repeat(maskLen)}${last4}`;
   }
-  return hasKyc ? 'Verified KYC' : 'On File';
+  return hasKyc ? 'Verified KYC' : '';
 }
 
 export function addMonthsToDateDisplay(
@@ -367,3 +577,34 @@ export function getCurrentAttendanceCycle(
   const elapsedDays = Math.max(1, Math.floor((endMs - startMs) / 86400000) + 1);
   return { cycleStart, cycleEnd, elapsedEnd, elapsedDays };
 }
+
+export function formatSeatCode(seatNumber: number | null | undefined): string {
+  if (!seatNumber || seatNumber < 1) return 'No Seat';
+  return `S${seatNumber}`;
+}
+
+export function isGirlsPublicSeat(seatNumber: number): boolean {
+  return (seatNumber >= 1 && seatNumber <= 12) || (seatNumber >= 23 && seatNumber <= 36);
+}
+
+export function isAdminReservedSeat(seatNumber: number): boolean {
+  return (seatNumber >= 13 && seatNumber <= 22) || (seatNumber >= 37 && seatNumber <= 40);
+}
+
+export function isBoysPublicSeat(seatNumber: number): boolean {
+  return seatNumber >= 41 && seatNumber <= 80;
+}
+
+export function getSeatSection(seatNumber: number): 'Girls' | 'Admin' | 'Boys' {
+  if (isGirlsPublicSeat(seatNumber)) return 'Girls';
+  if (isAdminReservedSeat(seatNumber)) return 'Admin';
+  return 'Boys';
+}
+
+export function getSeatSectionLabel(seatNumber: number): string {
+  const sec = getSeatSection(seatNumber);
+  if (sec === 'Girls') return 'Girls Section';
+  if (sec === 'Admin') return 'Admin Reserved';
+  return 'Boys Section';
+}
+

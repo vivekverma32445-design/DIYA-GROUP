@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
 
+export const GROUP_LOGO_URL = '/assets/aistudio/1797234635478_c00d2e6e.png';
 export const DEFAULT_LIBRARY_LOGO_URL = '/assets/aistudio/IMG-20261209-WA0036_1__cad6b840.jpg';
+export const CYBER_CAFE_LOGO_URL = '/assets/aistudio/IMG-20261213-WA0069_c2a6b804.jpg';
+export const SAMRAT_CLUB_LOGO_URL = '/assets/aistudio/IMG-20261213-WA0067_a3210b7d.jpg';
+export const SAMRAT_CLUB_BANNER_URL = '/assets/aistudio/IMG-20261213-WA0070_6f215fdf.jpg';
+export const EXAM_CONTROLLER_SIGN_URL = '/assets/exam-controller-sign.png';
 
 interface BrandLogoProps {
   customLogoUrl?: string | null;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  variant?: 'library' | 'group' | 'cyber';
   className?: string;
 }
 
@@ -18,19 +24,42 @@ const SIZE_MAP = {
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   customLogoUrl,
   size = 'md',
+  variant = 'library',
   className = '',
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
-  const logoSrc = customLogoUrl || DEFAULT_LIBRARY_LOGO_URL;
+
+  const defaultSrc =
+    variant === 'group'
+      ? GROUP_LOGO_URL
+      : variant === 'cyber'
+      ? CYBER_CAFE_LOGO_URL
+      : DEFAULT_LIBRARY_LOGO_URL;
+
+  const logoSrc = customLogoUrl || defaultSrc;
+
+  const borderClass =
+    variant === 'group'
+      ? 'border-blue-200/80 dark:border-blue-800/60'
+      : variant === 'cyber'
+      ? 'border-indigo-200/80 dark:border-indigo-800/60'
+      : 'border-[#C7E0CF] dark:border-emerald-900/60';
+
+  const altText =
+    variant === 'group'
+      ? "DIYA'S GROUP Logo"
+      : variant === 'cyber'
+      ? "Diya's Cyber Cafe Logo"
+      : "Diya's Digital Library Logo";
 
   if (!imgFailed) {
     return (
       <div
-        className={`${SIZE_MAP[size]} overflow-hidden bg-white border border-[#C7E0CF] dark:border-emerald-900/60 flex items-center justify-center shrink-0 shadow-xs ${className}`}
+        className={`${SIZE_MAP[size]} overflow-hidden bg-white border ${borderClass} flex items-center justify-center shrink-0 shadow-xs ${className}`}
       >
         <img
           src={logoSrc}
-          alt="Diya's Digital Library Logo"
+          alt={altText}
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-contain rounded-lg"
@@ -41,8 +70,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 
   return (
     <div
-      className={`${SIZE_MAP[size]} bg-gradient-to-br from-[#0B4F28] to-[#135D33] border border-[#1B7340] flex items-center justify-center shrink-0 shadow-sm ${className}`}
-      aria-label="Diya's Digital Library Emblem"
+      className={`${SIZE_MAP[size]} bg-gradient-to-br from-[#0F2C5C] to-[#1D4ED8] border border-blue-700 flex items-center justify-center shrink-0 shadow-sm ${className}`}
+      aria-label={altText}
     >
       <svg
         viewBox="0 0 64 64"
