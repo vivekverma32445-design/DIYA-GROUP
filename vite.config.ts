@@ -11,7 +11,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'prompt',
+        registerType: 'autoUpdate',
         useCredentials: true,
         includeAssets: [
           'favicon.png',
@@ -65,13 +65,11 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
-          globIgnores: [
-            'assets/aistudio/17969*',
-            'assets/aistudio/Screenshot_*',
-            'assets/aistudio/DocScanner_*',
-            'assets/aistudio/Fee-Receipt-*',
-          ],
+          globIgnores: ['assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
           runtimeCaching: [
