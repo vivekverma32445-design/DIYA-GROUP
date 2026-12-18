@@ -444,8 +444,11 @@ async function fetchFullState(
     receiptCounter: number;
     competitionCounter?: number;
     competitionStaffCounter?: number;
+    competitionCertificateCounter?: number;
     staffPortalAccess?: StaffPortalAccessConfig | null;
     staffPortalSessions?: StaffPortalSession[];
+    sacAuditLogs?: DatabaseState['sacAuditLogs'];
+    sacRoleAccounts?: DatabaseState['sacRoleAccounts'];
     updatedAt?: string;
   };
   const remoteUpdatedAt = String(meta.updatedAt || '');
@@ -492,8 +495,11 @@ async function fetchFullState(
     receiptCounter: Number(meta.receiptCounter || 1001),
     competitionCounter: Number(meta.competitionCounter || 1001),
     competitionStaffCounter: Number(meta.competitionStaffCounter || 101),
+    competitionCertificateCounter: Number(meta.competitionCertificateCounter || 1),
     staffPortalAccess: meta.staffPortalAccess || undefined,
     staffPortalSessions: Array.isArray(meta.staffPortalSessions) ? meta.staffPortalSessions : [],
+    sacAuditLogs: Array.isArray(meta.sacAuditLogs) ? meta.sacAuditLogs : [],
+    sacRoleAccounts: Array.isArray(meta.sacRoleAccounts) ? meta.sacRoleAccounts : [],
     users,
     seatLocks,
     registrationRequests: sortDescByCreatedAt(regs),

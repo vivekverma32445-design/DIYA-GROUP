@@ -1,4 +1,5 @@
 import type {
+  Announcement,
   CompetitionRegistration,
   CyberCafeSettings,
   LibrarySettings,
@@ -44,12 +45,16 @@ export type PersistedAdminTab =
   | 'seats'
   | 'shifts'
   | 'payments'
-  | 'complaints';
+  | 'complaints'
+  | 'terms'
+  | 'deleted'
+  | 'settings';
 
 export interface BootSnapshot {
   settings: LibrarySettings;
   cafeSettings?: CyberCafeSettings;
   shifts: Shift[];
+  announcements?: Announcement[];
   user: PublicUser | null;
   view: PersistedAppView;
   updatedAt: number;
@@ -188,6 +193,9 @@ const VALID_ADMIN_TABS: PersistedAdminTab[] = [
   'shifts',
   'payments',
   'complaints',
+  'terms',
+  'deleted',
+  'settings',
 ];
 
 export function getSavedAdminTab(): PersistedAdminTab {
@@ -233,10 +241,10 @@ export function getSavedCafeSacSubUnit(): PersistedCafeSacSubUnit {
     const sub = localStorage.getItem(ADMIN_CAFE_SAC_SUB_KEY);
     if (sub === 'cyber' || sub === 'samrat') return sub;
     const legacy = localStorage.getItem(ADMIN_UNIT_KEY);
-    if (legacy === 'samrat') return 'samrat';
-    return 'cyber';
+    if (legacy === 'cyber') return 'cyber';
+    return 'samrat';
   } catch {
-    return 'cyber';
+    return 'samrat';
   }
 }
 

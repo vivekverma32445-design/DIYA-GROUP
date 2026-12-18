@@ -18,11 +18,20 @@ import {
 import { apiRequest, evaluatePasswordStrength } from '../lib/api';
 import { getSavedAuthTab, saveAuthTab } from '../lib/appState';
 import { useBackStep } from '../lib/backNavigation';
-import type { AdminPanelScope, Gender, LibrarySettings, PublicUser, Shift } from '../types';
+import type {
+  AdminPanelScope,
+  CyberCafeSettings,
+  Gender,
+  LibrarySettings,
+  PublicUser,
+  Shift,
+} from '../types';
 import { BrandLogo, CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
+import { PublicGallerySection, SectionSocialLinks } from './GalleryAndSocial';
 
 interface StudentAuthProps {
   settings: LibrarySettings;
+  cafeSettings?: CyberCafeSettings;
   shifts?: Shift[];
   onBack: () => void;
   onLoginSuccess: (token: string, user: PublicUser) => void;
@@ -30,6 +39,7 @@ interface StudentAuthProps {
 
 export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
   settings,
+  cafeSettings,
   onBack,
   onLoginSuccess,
 }) => {
@@ -234,19 +244,18 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Mobile Number
+                    Mobile Number or Student Login ID
                   </label>
                   <div className="relative flex items-center">
-                    <Phone className="w-4 h-4 text-slate-400 absolute left-3.5" />
-                    <span className="absolute left-10 text-sm font-semibold text-slate-500">+91</span>
+                    <User className="w-4 h-4 text-slate-400 absolute left-3.5" />
                     <input
-                      type="tel"
+                      type="text"
                       required
-                      maxLength={10}
+                      maxLength={32}
                       value={mobile}
-                      onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                      placeholder="Enter mobile number"
-                      className="w-full pl-18 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                      onChange={(e) => setMobile(e.target.value.trimStart())}
+                      placeholder="10-digit mobile or Student ID (e.g. VDL-2026-1001)"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
                     />
                   </div>
                 </div>
@@ -510,6 +519,45 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               </form>
             )}
         </div>
+
+        {/* Library Official Visiting Card (if uploaded by Admin) */}
+        {settings.visitingCardUrl && (
+          <div className="mt-5 rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 shadow-xs">
+            <p className="text-xs font-bold text-[#0B4F28] dark:text-emerald-400 mb-2">
+              Official Library Visiting Card
+            </p>
+            <img
+              src={settings.visitingCardUrl}
+              alt="Official Library Visiting Card"
+              className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 object-contain max-h-64 bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+        )}
+
+        {/* Library Social Links (Empty links auto-hidden) */}
+        <div className="mt-4 flex justify-center">
+          <SectionSocialLinks
+            links={{
+              youtube: settings.socialYoutube,
+              twitter: settings.socialTwitter,
+              facebook: settings.socialFacebook,
+              instagram: settings.socialInstagram,
+              telegram: settings.socialTelegram,
+              whatsapp: settings.socialWhatsapp,
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Pre-Login Gallery (Library & All Sections) */}
+      <div className="max-w-4xl w-full mx-auto mt-8">
+        <PublicGallerySection
+          libraryGallery={settings.libraryGallery}
+          cafeGallery={cafeSettings?.cafeGallery}
+          sacGallery={cafeSettings?.sacGallery}
+          defaultCategory="library"
+          title="Library & Campus Gallery"
+        />
       </div>
 
       <AnimatePresence>
@@ -672,13 +720,13 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   const [resetLoading, setResetLoading] = useState(false);
 
   useBackStep(
-    isCafeSac && forgotMode,
+    forgotMode,
     () => {
       setForgotMode(false);
       setError('');
     },
     25,
-    'cafe-admin-forgot'
+    'admin-forgot-password'
   );
 
   useEffect(() => {
@@ -734,8 +782,11 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
 
     setResetLoading(true);
     try {
+      const endpoint = isCafeSac
+        ? '/api/auth/cafe-admin/forgot-password'
+        : '/api/auth/library-admin/forgot-password';
       const res = await apiRequest<{ ok: boolean; message?: string }>(
-        '/api/auth/cafe-admin/forgot-password',
+        endpoint,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -771,7 +822,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (isCafeSac && forgotMode) {
+            if (forgotMode) {
               setForgotMode(false);
               setError('');
             } else {
@@ -781,7 +832,11 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
           className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:text-[#0B4F28] mb-6 cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          {isCafeSac && forgotMode ? 'Back to Cyber Cafe Admin Login' : 'Back to Admin Panels'}
+          {forgotMode
+            ? isCafeSac
+              ? 'Back to Cyber Cafe Admin Login'
+              : 'Back to Library Admin Login'
+            : 'Back to Admin Panels'}
         </button>
 
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-sm">
@@ -810,10 +865,10 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
             )}
 
             <h1 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
-              {isCafeSac
-                ? forgotMode
-                  ? 'Reset Panel Password'
-                  : 'Cyber Cafe & SAC Admin'
+              {forgotMode
+                ? 'Reset Panel Password'
+                : isCafeSac
+                ? 'Cyber Cafe & SAC Admin'
                 : 'Digital Library Admin'}
             </h1>
             <p
@@ -829,10 +884,20 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
             </p>
           </div>
 
-          {isCafeSac && forgotMode ? (
+          {forgotMode ? (
             <>
-              <div className="p-3.5 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/60 text-xs text-blue-900 dark:text-blue-200 mb-5">
-                Enter your Administrator Master Key and choose a new password for the Cyber Cafe &amp; Samrat Ashok Club Admin Panel.
+              <div
+                className={`p-3.5 rounded-2xl border text-xs mb-5 ${
+                  isCafeSac
+                    ? 'bg-blue-50/80 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900/60 text-blue-900 dark:text-blue-200'
+                    : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                }`}
+              >
+                Enter your Administrator Master Key and choose a new password for the{' '}
+                {isCafeSac
+                  ? 'Cyber Cafe & Samrat Ashok Club Admin Panel'
+                  : 'Digital Library Admin Panel'}
+                .
               </div>
 
               <form onSubmit={handleResetPassword} className="space-y-4">
@@ -970,19 +1035,21 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                       Admin Security Password
                     </label>
-                    {isCafeSac && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setError('');
-                          setSuccessMsg('');
-                          setForgotMode(true);
-                        }}
-                        className="text-xs font-semibold text-[#0F2C5C] dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        Forgot Password?
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setSuccessMsg('');
+                        setForgotMode(true);
+                      }}
+                      className={`text-xs font-semibold hover:underline cursor-pointer ${
+                        isCafeSac
+                          ? 'text-[#0F2C5C] dark:text-blue-400'
+                          : 'text-[#0B4F28] dark:text-emerald-400'
+                      }`}
+                    >
+                      Forgot Password?
+                    </button>
                   </div>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -1029,17 +1096,18 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 <div className="mt-5 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <div className="flex items-center gap-2 min-w-0">
                     <MonitorSmartphone className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
-                    <span className="font-mono-num truncate">Default: 9161417198 / Vision@2026</span>
+                    <span className="truncate">Forgot password? Reset securely with Master Key.</span>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      setMobile('9161417198');
-                      setPassword('Vision@2026');
+                      setError('');
+                      setSuccessMsg('');
+                      setForgotMode(true);
                     }}
                     className="font-semibold text-[#0B4F28] dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
                   >
-                    Fill
+                    Reset
                   </button>
                 </div>
               )}

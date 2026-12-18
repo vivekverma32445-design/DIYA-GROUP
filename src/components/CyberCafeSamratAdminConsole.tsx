@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   GraduationCap,
   KeyRound,
@@ -21,10 +21,13 @@ import type {
   CyberCafeSettings,
   LibrarySettings,
   PublicUser,
+  SacAuditLog,
+  SacRoleAccount,
   StaffPortalAccessInfo,
 } from '../types';
-import { BrandLogo, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
-import { CyberCafeSamratHubAdmin } from './CyberCafeSamratHubAdmin';
+import { CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
+import { CyberCafeAdminPanel, type CyberCafeAdminTab } from './CyberCafeAdminPanel';
+import { SamratAshokAdminPanel, type SacAdminSubTab } from './SamratAshokAdminPanel';
 
 interface CafeSacOverviewPayload {
   settings: LibrarySettings;
@@ -32,6 +35,8 @@ interface CafeSacOverviewPayload {
   competitionRegistrations: CompetitionRegistration[];
   competitionStaffRegistrations: CompetitionStaffRegistration[];
   staffPortalAccessInfo?: StaffPortalAccessInfo;
+  sacAuditLogs?: SacAuditLog[];
+  sacRoleAccounts?: SacRoleAccount[];
   cafeInquiries: CyberCafeInquiry[];
 }
 
@@ -53,12 +58,13 @@ const DEFAULT_CAFE_SETTINGS: CyberCafeSettings = {
   cafeHours: '08:00 AM – 08:00 PM (All Days)',
   libraryHoursDisplay: '04:00 AM – 10:00 PM (24/7 Desk Support)',
   googleMapUrl: 'https://maps.google.com/?q=Bhaduara+Ghazipur+Uttar+Pradesh',
-  whatsappLink: 'https://wa.me/919161417198',
+  whatsappLink: 'https://wa.me/918090483563',
+  cafeContactMobile: '8090483563',
   facebookLink: '',
   instagramLink: '',
   telegramLink: '',
   competitionYear: '2026',
-  competitionTitle: 'विषय ज्ञान एवं सामान्य ज्ञान प्रतियोगिता देवकली',
+  competitionTitle: 'SUBJECTIVE KNOWLEDGE AND GENERAL KNOWLEDGE COMPETITION',
   competitionSubjects: 'GK/GS · Science · Maths',
   competitionExamDate: '2026-10-20',
   competitionReportingTime: '07:00 AM – 08:30 AM',
@@ -89,6 +95,9 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
   const [subUnit, setSubUnit] = useState<PersistedCafeSacSubUnit>(() =>
     getSavedCafeSacSubUnit()
   );
+  const [sacTab, setSacTab] = useState<SacAdminSubTab>('dashboard');
+  const [cafeTab, setCafeTab] = useState<CyberCafeAdminTab>('dashboard');
+
   const [adminUser, setAdminUser] = useState<PublicUser>(initialUser);
   const [settings, setSettings] = useState<LibrarySettings>(initialSettings);
   const [cafeSettings, setCafeSettings] = useState<CyberCafeSettings>(
@@ -100,6 +109,8 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
   const [staffAccessInfo, setStaffAccessInfo] = useState<StaffPortalAccessInfo | undefined>(
     undefined
   );
+  const [sacAuditLogs, setSacAuditLogs] = useState<SacAuditLog[]>([]);
+  const [sacRoleAccounts, setSacRoleAccounts] = useState<SacRoleAccount[]>([]);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [credModalOpen, setCredModalOpen] = useState(false);
@@ -124,6 +135,8 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
       setRegistrations(res.competitionRegistrations || []);
       setStaffList(res.competitionStaffRegistrations || []);
       setStaffAccessInfo(res.staffPortalAccessInfo);
+      setSacAuditLogs(res.sacAuditLogs || []);
+      setSacRoleAccounts(res.sacRoleAccounts || []);
     } catch (err) {
       showToast(
         'err',
@@ -138,9 +151,21 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
 
   useLayoutEffect(() => {
     window.scrollTo(0, 0);
-  }, [subUnit]);
+  }, [subUnit, sacTab, cafeTab]);
 
-  useBackStep(subUnit === 'samrat', () => setSubUnit('cyber'), 18, 'cafe-sac-console-sub');
+  useBackStep(
+    subUnit === 'samrat' && sacTab !== 'dashboard',
+    () => setSacTab('dashboard'),
+    22,
+    'sac-console-tab'
+  );
+  useBackStep(
+    subUnit === 'cyber' && cafeTab !== 'dashboard',
+    () => setCafeTab('dashboard'),
+    22,
+    'cafe-console-tab'
+  );
+  useBackStep(subUnit === 'cyber', () => setSubUnit('samrat'), 18, 'cafe-sac-console-sub');
   useBackStep(credModalOpen, () => setCredModalOpen(false), 40, 'cafe-sac-creds-modal');
 
   useEffect(() => {
@@ -149,6 +174,24 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
       void loadOverview();
     });
   }, [loadOverview]);
+
+  const pendingSacVerifications = useMemo(
+    () =>
+      registrations.filter(
+        (r) =>
+          !r.verificationStatus ||
+          r.verificationStatus === 'SUBMITTED' ||
+          r.verificationStatus === 'UNDER_VERIFICATION'
+      ).length,
+    [registrations]
+  );
+
+  const pendingCafeInquiries = useMemo(
+    () => inquiries.filter((i) => i.status === 'PENDING').length,
+    [inquiries]
+  );
+
+  const sacLogoUrl = cafeSettings.sacCustomLogoUrl || SAMRAT_CLUB_LOGO_URL;
 
   const handleUpdateCreds = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,35 +229,100 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
     }
   };
 
+  const sacTabItems: Array<{ id: SacAdminSubTab; label: string; badge?: number }> = [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'applications', label: 'Verifications', badge: pendingSacVerifications },
+    { id: 'results', label: 'Results & Exam' },
+    { id: 'certificates', label: 'Certificates & Pad' },
+    { id: 'staff', label: 'Staff IDs', badge: staffList.length },
+    { id: 'settings', label: 'SAC Settings' },
+  ];
+
+  const cafeTabItems: Array<{ id: CyberCafeAdminTab; label: string; badge?: number }> = [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'verifications', label: 'Verifications', badge: pendingCafeInquiries },
+    { id: 'gallery', label: 'Gallery' },
+    { id: 'settings', label: 'Cyber Cafe Settings' },
+  ];
+
   return (
     <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100 pb-12">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 print:hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      {/* Unified Sticky Top Bar — Library Admin Style with Compact Top-Left Vertical Switcher */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#DCE8DF] dark:border-slate-800 print:hidden">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-3">
+          {/* Top-Left Compact Stacked Switcher (SAC Panel on top, Cyber Cafe Panel below) + Active Title */}
           <div className="flex items-center gap-3 min-w-0">
-            <BrandLogo
-              customLogoUrl={subUnit === 'samrat' ? SAMRAT_CLUB_LOGO_URL : undefined}
-              variant={subUnit === 'samrat' ? 'library' : 'cyber'}
-              size="sm"
-            />
-            <div className="min-w-0">
+            <div
+              role="tablist"
+              aria-label="Switch Admin Panel"
+              className="flex flex-col gap-1 shrink-0 bg-slate-100/90 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200 dark:border-slate-700"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subUnit === 'samrat'}
+                onClick={() => setSubUnit('samrat')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
+                  subUnit === 'samrat'
+                    ? 'bg-[#8B1E1E] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700'
+                }`}
+              >
+                <img
+                  src={sacLogoUrl}
+                  alt=""
+                  className="w-3.5 h-3.5 rounded-full object-contain bg-white shrink-0"
+                />
+                <span>SAC Panel</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subUnit === 'cyber'}
+                onClick={() => setSubUnit('cyber')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
+                  subUnit === 'cyber'
+                    ? 'bg-[#0F2C5C] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700'
+                }`}
+              >
+                <img
+                  src={CYBER_CAFE_LOGO_URL}
+                  alt=""
+                  className="w-3.5 h-3.5 rounded object-contain bg-white shrink-0"
+                />
+                <span>Cyber Cafe Panel</span>
+              </button>
+            </div>
+
+            <div className="min-w-0 hidden sm:block">
               <h1 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                {subUnit === 'samrat' ? 'Cyber Cafe & Samrat Ashok Club' : cafeSettings.cafeName}
+                {subUnit === 'samrat'
+                  ? cafeSettings.sacOrgName || 'सम्राट अशोक क्लब'
+                  : cafeSettings.cafeName}
               </h1>
-              <p className="text-[11px] font-medium text-[#0F2C5C] dark:text-blue-400 truncate">
-                DIYA&apos;S GROUP · Panel 2 Admin Console ({adminUser.mobile})
+              <p
+                className={`text-[11px] font-medium truncate ${
+                  subUnit === 'samrat'
+                    ? 'text-[#8B1E1E] dark:text-amber-400'
+                    : 'text-[#0F2C5C] dark:text-blue-400'
+                }`}
+              >
+                DIYA&apos;S GROUP ·{' '}
+                {subUnit === 'samrat' ? 'SAC Admin Console' : 'Cyber Cafe Admin Console'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Top-Right Compact Utility Buttons (Library Admin Style) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onSwitchToWelcome}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full border border-[#BFE2CB] dark:border-emerald-800 bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold hover:bg-[#D5EFE0] transition-colors whitespace-nowrap cursor-pointer"
             >
               <GraduationCap className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Group Home</span>
+              <span className="hidden xs:inline sm:inline">Group Home</span>
             </button>
             <button
               type="button"
@@ -226,16 +334,17 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
                 });
                 setCredModalOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/60 text-[#0F2C5C] dark:text-blue-300 text-xs font-bold hover:bg-blue-100 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
               title="Change Admin Mobile / Password"
+              aria-label="Admin Credentials"
             >
-              <KeyRound className="w-3.5 h-3.5" />
+              <KeyRound className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden md:inline">Credentials</span>
             </button>
             <button
               type="button"
               onClick={onToggleTheme}
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition-colors cursor-pointer"
+              className="p-2 sm:p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 transition-colors cursor-pointer"
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -243,11 +352,74 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs font-bold hover:bg-red-100 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-2 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs font-bold hover:bg-red-100 transition-colors whitespace-nowrap cursor-pointer"
+              title="Logout"
+              aria-label="Logout"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               <span className="hidden sm:inline">Logout</span>
             </button>
+          </div>
+        </div>
+
+        {/* Single-Line Horizontal Underline Tab Bar (Exact Library Admin Style: Dashboard -> Verifications -> ...) */}
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 border-t border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 h-12">
+            {subUnit === 'samrat'
+              ? sacTabItems.map((t) => {
+                  const active = sacTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSacTab(t.id)}
+                      className={`relative h-full px-3.5 flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[#8B1E1E] dark:text-amber-400'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span>{t.label}</span>
+                      {t.badge != null && t.badge > 0 && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-white text-[10px] font-bold font-mono-num ${
+                            t.id === 'applications' ? 'bg-[#D92D20]' : 'bg-[#8B1E1E]'
+                          }`}
+                        >
+                          {t.badge}
+                        </span>
+                      )}
+                      {active && (
+                        <span className="absolute bottom-0 left-3 right-3 h-0.5 rounded-full bg-[#8B1E1E] dark:bg-amber-400" />
+                      )}
+                    </button>
+                  );
+                })
+              : cafeTabItems.map((t) => {
+                  const active = cafeTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setCafeTab(t.id)}
+                      className={`relative h-full px-3.5 flex items-center gap-1.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'text-[#0F2C5C] dark:text-blue-400'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span>{t.label}</span>
+                      {t.badge != null && t.badge > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#D92D20] text-white text-[10px] font-bold font-mono-num">
+                          {t.badge}
+                        </span>
+                      )}
+                      {active && (
+                        <span className="absolute bottom-0 left-3 right-3 h-0.5 rounded-full bg-[#0F2C5C] dark:bg-blue-400" />
+                      )}
+                    </button>
+                  );
+                })}
           </div>
         </div>
       </header>
@@ -274,19 +446,32 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
         </div>
       )}
 
+      {/* Active Panel Content (Directly below header — exact Library Admin Console layout) */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <CyberCafeSamratHubAdmin
-          subUnit={subUnit}
-          onChangeSubUnit={setSubUnit}
-          settings={settings}
-          cafeSettings={cafeSettings}
-          inquiries={inquiries}
-          registrations={registrations}
-          staffList={staffList}
-          staffPortalAccessInfo={staffAccessInfo}
-          onRefresh={loadOverview}
-          showToast={showToast}
-        />
+        {subUnit === 'samrat' ? (
+          <SamratAshokAdminPanel
+            settings={settings}
+            cafeSettings={cafeSettings}
+            registrations={registrations}
+            staffList={staffList}
+            staffPortalAccessInfo={staffAccessInfo}
+            sacAuditLogs={sacAuditLogs}
+            sacRoleAccounts={sacRoleAccounts}
+            onRefresh={loadOverview}
+            showToast={showToast}
+            activeTab={sacTab}
+            onChangeTab={setSacTab}
+          />
+        ) : (
+          <CyberCafeAdminPanel
+            cafeSettings={cafeSettings}
+            inquiries={inquiries}
+            onRefresh={loadOverview}
+            showToast={showToast}
+            activeTab={cafeTab}
+            onChangeTab={setCafeTab}
+          />
+        )}
       </main>
 
       {/* Update Cyber Cafe & SAC Admin Login Credentials Modal */}

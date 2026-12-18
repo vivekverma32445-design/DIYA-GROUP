@@ -2,43 +2,42 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
   Award,
-  BadgeCheck,
   Calendar,
   Camera,
   CheckCircle2,
   Clock,
+  Download,
+  Edit3,
   Eye,
   EyeOff,
-  FileCheck2,
+  FileSpreadsheet,
   FileText,
   FileUp,
-  GraduationCap,
+  Globe,
   IdCard,
-  ImagePlus,
+  Image as ImageIcon,
   KeyRound,
   Loader2,
   Lock,
   MapPin,
   MessageCircle,
   Moon,
+  Phone,
   Search,
   Send,
   ShieldCheck,
   Sun,
+  Ticket,
+  Trophy,
   Unlock,
   UserCheck,
-  Users,
-  XCircle,
 } from 'lucide-react';
-import { QrCodeDisplay } from './QrComponents';
 import {
   apiRequest,
   buildUpiUri,
   buildWhatsAppUrl,
   compressAndUploadImage,
-  formatCompetitionScheduleDisplay,
   formatDisplayDate,
 } from '../lib/api';
 import {
@@ -56,20 +55,26 @@ import type {
   ExamMode,
   Gender,
   LibrarySettings,
+  SacCompetitionItem,
+  SacCompetitionType,
+  SacGalleryItem,
+  SacVerificationStatus,
 } from '../types';
+import { CustomSelect } from './CustomSelect';
+import { PublicGallerySection, SectionSocialLinks } from './GalleryAndSocial';
+import { QrCodeDisplay } from './QrComponents';
 import {
-  SAMRAT_CLUB_BANNER_URL,
-  SAMRAT_CLUB_LOGO_URL,
-} from './BrandLogo';
-import {
+  downloadStaffIdCardPdf,
   downloadStaffIdCardPng,
   FitWidthCardFrame,
+  getSacDocBranding,
   PrintableStaffIdCard,
   SamratDocumentModal,
   StaffIdCardModal,
 } from './SamratCompetitionDocuments';
+import { SamratCertificateModal } from './SamratCertificateAndReports';
 
-export type SamratPortalSection = 'student' | 'staff';
+export type SamratPortalSection = 'apply' | 'receipt' | 'results' | 'gallery-contact' | 'staff';
 
 interface SamratAshokClubPortalProps {
   settings: LibrarySettings;
@@ -79,18 +84,48 @@ interface SamratAshokClubPortalProps {
   onBack: () => void;
 }
 
-const CLASS_OPTIONS = [
-  '3rd',
-  '4th',
-  '5th',
-  '6th',
-  '7th',
-  '8th',
-  '9th',
-  '10th',
-  '11th',
-  '12th',
-] as const;
+interface PublicSummaryResponse {
+  resultsPublished: boolean;
+  totalApplications: number;
+  approvedCount: number;
+  schoolCount: number;
+  villageCount: number;
+  meritList: Array<{
+    registrationNo: string;
+    rollNumber: string;
+    fullName: string;
+    fatherName: string;
+    className: string;
+    schoolName: string;
+    village: string;
+    competitionType: SacCompetitionType;
+    totalMarks?: number;
+    maxMarks: number;
+    percentage?: number;
+    classRank?: number;
+    overallRank?: number;
+    qualified?: boolean;
+    certificateNumber?: string;
+    certificateType?: string;
+  }>;
+  gallery: SacGalleryItem[];
+  competitions: SacCompetitionItem[];
+}
+
+const DEFAULT_CLASS_OPTIONS = [
+  'Class 3',
+  'Class 4',
+  'Class 5',
+  'Class 6',
+  'Class 7',
+  'Class 8',
+  'Class 9',
+  'Class 10',
+  'Class 11',
+  'Class 12',
+];
+
+const BOARD_OPTIONS = ['UP Board', 'CBSE', 'ICSE', 'Other'] as const;
 
 const STAFF_ROLES = [
   'सदस्य',
@@ -118,25 +153,18 @@ function deriveCategoryFromClass(className: string): CompetitionCategory {
 const DEFAULT_CLOSED_NOTICE =
   'अभी फॉर्म बंद (Close) है। कृपया प्रतीक्षा करें जब तक एडमिन (Admin) पोर्टल को ओपन नहीं करता।';
 
-function isLegacyDefaultClosedNote(note?: string): boolean {
-  const s = (note || '').trim();
-  if (!s) return true;
-  return /^Student competition form filling is currently closed by Administration/i.test(s);
-}
-
 function checkStudentWindowOpen(cafeSettings: CyberCafeSettings): {
   open: boolean;
   reason: string;
 } {
-  const closedNote = isLegacyDefaultClosedNote(cafeSettings.competitionStudentClosedNote)
-    ? DEFAULT_CLOSED_NOTICE
-    : cafeSettings.competitionStudentClosedNote!.trim();
+  const rawNote = (cafeSettings.competitionStudentClosedNote || '').trim();
+  const closedNote =
+    !rawNote || /^Student competition form filling is currently closed by Administration/i.test(rawNote)
+      ? DEFAULT_CLOSED_NOTICE
+      : rawNote;
 
   if (cafeSettings.competitionStudentFormOpen === false) {
-    return {
-      open: false,
-      reason: closedNote,
-    };
+    return { open: false, reason: closedNote };
   }
   if (cafeSettings.competitionAutoScheduleEnforce) {
     const parseIst = (dt?: string) => {
@@ -150,17 +178,45 @@ function checkStudentWindowOpen(cafeSettings: CyberCafeSettings): {
     const startMs = parseIst(cafeSettings.competitionFormStartAt);
     const endMs = parseIst(cafeSettings.competitionFormEndAt);
     if ((startMs && now < startMs) || (endMs && now > endMs)) {
-      return {
-        open: false,
-        reason: closedNote,
-      };
+      return { open: false, reason: closedNote };
     }
   }
   return { open: true, reason: '' };
 }
 
-function isPdfUrl(url: string): boolean {
+function isPdfUrl(url?: string | null): boolean {
+  if (!url) return false;
   return /\.pdf(\?|$)/i.test(url) || url.startsWith('data:application/pdf');
+}
+
+function verificationBadgeMeta(status?: SacVerificationStatus) {
+  switch (status) {
+    case 'APPROVED':
+      return {
+        label: 'Approved / स्वीकृत',
+        cls: 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300',
+      };
+    case 'CORRECTION_REQUIRED':
+      return {
+        label: 'Correction Required / सुधार आवश्यक',
+        cls: 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300',
+      };
+    case 'REJECTED':
+      return {
+        label: 'Rejected / अस्वीकृत',
+        cls: 'bg-red-50 dark:bg-red-950/60 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300',
+      };
+    case 'UNDER_VERIFICATION':
+      return {
+        label: 'Under Verification / सत्यापन प्रक्रिया में',
+        cls: 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-300',
+      };
+    default:
+      return {
+        label: 'Submitted / आवेदन प्राप्त',
+        cls: 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300',
+      };
+  }
 }
 
 export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
@@ -170,41 +226,49 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   onToggleTheme,
   onBack,
 }) => {
-  const [section, setSection] = useState<SamratPortalSection>('student');
-  const [studentSubTab, setStudentSubTab] = useState<'form' | 'receipts'>('form');
+  const [lang, setLang] = useState<'hi' | 'en'>('hi');
+  const [section, setSection] = useState<SamratPortalSection>('apply');
   const [staffSubTab, setStaffSubTab] = useState<'form' | 'lookup'>('form');
+
+  const t = useCallback((hi: string, en: string) => (lang === 'hi' ? hi : en), [lang]);
 
   useLayoutEffect(() => {
     window.scrollTo(0, 0);
-  }, [section, studentSubTab, staffSubTab]);
+  }, [section, staffSubTab]);
 
-  useBackStep(section === 'staff', () => setSection('student'), 25, 'samrat-portal-section');
+  useBackStep(section !== 'apply', () => setSection('apply'), 25, 'samrat-portal-section');
+
+  const branding = useMemo(
+    () => getSacDocBranding(cafeSettings, settings),
+    [cafeSettings, settings]
+  );
+
+  const sacContactMobile = (cafeSettings.sacContactMobile || '8090483563').trim();
+  const showSubtitle = cafeSettings.sacShowSubtitle === true;
+  const subtitleText = (cafeSettings.sacSubtitleText || '').trim();
+  const showEntryFeeBadge = cafeSettings.sacShowEntryFeeBadge !== false;
+  const entryFeeLabel =
+    (cafeSettings.sacEntryFeeLabel || '').trim() ||
+    (cafeSettings.competitionFeeEnabled && Number(cafeSettings.competitionFeeAmount || 0) > 0
+      ? `Entry Fee: ₹${cafeSettings.competitionFeeAmount}`
+      : 'पूर्णतया निःशुल्क (Free Entry)');
 
   const windowStatus = checkStudentWindowOpen(cafeSettings);
   const studentPortalOpen = windowStatus.open;
   const staffPortalOpen = cafeSettings.competitionStaffFormOpen !== false;
-  const subjectsText =
-    cafeSettings.competitionSubjects?.trim() || 'GK / GS · Science · Mathematics';
+  const maxFileMb = Math.max(1, Number(cafeSettings.sacMaxFileSizeMb || 2));
+
+  const eligibleClasses = useMemo(
+    () =>
+      cafeSettings.sacEligibleClasses && cafeSettings.sacEligibleClasses.length > 0
+        ? cafeSettings.sacEligibleClasses
+        : DEFAULT_CLASS_OPTIONS,
+    [cafeSettings.sacEligibleClasses]
+  );
+
   const feeRequired =
     cafeSettings.competitionFeeEnabled && Number(cafeSettings.competitionFeeAmount || 0) > 0;
-  const compHeading = cafeSettings.competitionHeading?.trim() || 'SAC DEOKALI';
-  const examDateYear = /^\d{4}/.test(String(cafeSettings.competitionExamDate || ''))
-    ? String(cafeSettings.competitionExamDate).slice(0, 4)
-    : '';
-  const configuredYear = (cafeSettings.competitionYear || '').trim();
-  const compYear =
-    configuredYear && (configuredYear !== '2026' || !examDateYear)
-      ? configuredYear
-      : examDateYear || configuredYear || String(new Date().getFullYear());
-
-  const introLines = useMemo(() => {
-    const raw = (cafeSettings.competitionIntroNotes || '').trim();
-    if (!raw) return [];
-    return raw
-      .split(/\r?\n/)
-      .map((s) => s.replace(/^[-•*]\s*/, '').trim())
-      .filter(Boolean);
-  }, [cafeSettings.competitionIntroNotes]);
+  const compYear = cafeSettings.competitionYear || String(new Date().getFullYear());
 
   const termLines = useMemo(() => {
     const raw = (cafeSettings.competitionTerms || '').trim();
@@ -215,18 +279,54 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       .filter(Boolean);
   }, [cafeSettings.competitionTerms]);
 
-  // --- Student Competition Form State (Exact Google Form Fields) ---
+  const publishedResultFiles = useMemo(
+    () => (cafeSettings.sacClassResultFiles || []).filter((f) => f.published !== false),
+    [cafeSettings.sacClassResultFiles]
+  );
+
+  // Public Summary (Merit list, stats, gallery)
+  const [summary, setSummary] = useState<PublicSummaryResponse | null>(null);
+  useEffect(() => {
+    void apiRequest<PublicSummaryResponse>('/api/competition/public/summary')
+      .then((res) => setSummary(res))
+      .catch(() => {});
+  }, []);
+
+  const galleryItems = useMemo(() => {
+    const fromSettings = (cafeSettings.sacGallery || []).map((g) => ({
+      id: g.id,
+      title: g.title,
+      caption: g.caption,
+      imageUrl: g.imageUrl,
+      category: 'sac' as const,
+      createdAt: g.createdAt,
+    }));
+    if (fromSettings.length > 0) return fromSettings;
+    return (summary?.gallery || []).map((g) => ({
+      id: g.id,
+      title: g.title,
+      caption: g.caption,
+      imageUrl: g.imageUrl,
+      category: 'sac' as const,
+      createdAt: g.createdAt,
+    }));
+  }, [cafeSettings.sacGallery, summary?.gallery]);
+
+  // Registration Form State
   const [fullName, setFullName] = useState('');
   const [fatherName, setFatherName] = useState('');
+  const [motherName, setMotherName] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<Gender>('Male');
-  const [className, setClassName] = useState<string>('8th');
+  const [className, setClassName] = useState<string>(eligibleClasses[0] || 'Class 3');
   const [examMode, setExamMode] = useState<ExamMode>('Hindi');
   const [schoolName, setSchoolName] = useState('');
+  const [board, setBoard] = useState<string>('UP Board');
   const [coachingName, setCoachingName] = useState('');
-  const [address, setAddress] = useState('');
+  const [village, setVillage] = useState('');
+  const [block, setBlock] = useState('');
+  const [district, setDistrict] = useState('Ghazipur');
   const [mobile, setMobile] = useState('');
-  const [email, setEmail] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [schoolIdCardUrl, setSchoolIdCardUrl] = useState('');
   const [previousResultUrl, setPreviousResultUrl] = useState('');
@@ -234,35 +334,59 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   const [paymentScreenshotUrl, setPaymentScreenshotUrl] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
 
-  const [uploadingField, setUploadingField] = useState<
-    'photo' | 'idcard' | 'result' | 'pay' | 'staff-photo' | null
-  >(null);
+  useEffect(() => {
+    if (eligibleClasses.length > 0 && !eligibleClasses.includes(className)) {
+      setClassName(eligibleClasses[0]);
+    }
+  }, [eligibleClasses, className]);
+
+  const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState('');
   const [submittedReg, setSubmittedReg] = useState<CompetitionRegistration | null>(null);
+
   const [docModal, setDocModal] = useState<{
     open: boolean;
+    mode: 'slip' | 'admit';
     reg: CompetitionRegistration | null;
-  }>({ open: false, reg: null });
+  }>({ open: false, mode: 'slip', reg: null });
+  const [certModalReg, setCertModalReg] = useState<CompetitionRegistration | null>(null);
 
-  // Device-Only Private Receipts State
+  // My Receipt & Status Lookup
   const [deviceReceipts, setDeviceReceipts] = useState<CompetitionRegistration[]>([]);
   const [deviceReceiptsLoading, setDeviceReceiptsLoading] = useState(false);
-  const [deviceReceiptsError, setDeviceReceiptsError] = useState('');
+  const [portalRegId, setPortalRegId] = useState('');
+  const [portalMobile, setPortalMobile] = useState('');
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [portalError, setPortalError] = useState('');
+  const [portalStudent, setPortalStudent] = useState<CompetitionRegistration | null>(null);
+  const [portalAdmitAvailable, setPortalAdmitAvailable] = useState(false);
+  const [corrMode, setCorrMode] = useState(false);
+  const [corrForm, setCorrForm] = useState({
+    fullName: '',
+    fatherName: '',
+    schoolName: '',
+    address: '',
+    photoUrl: '',
+    schoolIdCardUrl: '',
+    previousResultUrl: '',
+    note: '',
+  });
+  const [corrSaving, setCorrSaving] = useState(false);
+  const [corrMsg, setCorrMsg] = useState('');
 
-  // --- Staff / Member Form State (Exact Membership ID Card Fields) ---
-  const [stfName, setStfName] = useState('');
-  const [stfBloodGroup, setStfBloodGroup] = useState<string>('B+');
-  const [stfRole, setStfRole] = useState<string>(STAFF_ROLES[0]);
-  const [stfCustomRole, setStfCustomRole] = useState('');
-  const [stfAddress, setStfAddress] = useState('');
-  const [stfPhotoUrl, setStfPhotoUrl] = useState('');
-  const [stfLoading, setStfLoading] = useState(false);
-  const [stfError, setStfError] = useState('');
-  const [submittedStaff, setSubmittedStaff] = useState<CompetitionStaffRegistration | null>(null);
-  const [staffIdModal, setStaffIdModal] = useState<CompetitionStaffRegistration | null>(null);
+  // Results & Files Filter + Verification
+  const [resultClassFilter, setResultClassFilter] = useState('ALL');
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifyResult, setVerifyResult] = useState<{
+    verified: boolean;
+    kind: 'CERTIFICATE' | 'REGISTRATION';
+    record: Record<string, unknown>;
+  } | null>(null);
 
-  // Staff Access Gate State (Strictly in React JS memory; never persisted in localStorage)
+  // Staff ID Card Portal
   const [staffAccessToken, setStaffAccessToken] = useState('');
   const [staffAccessIdVerified, setStaffAccessIdVerified] = useState('');
   const [gateAccessId, setGateAccessId] = useState('');
@@ -271,58 +395,50 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   const [gateLoading, setGateLoading] = useState(false);
   const [gateError, setGateError] = useState('');
 
-  // Staff Lookup State
+  const [stfName, setStfName] = useState('');
+  const [stfBloodGroup, setStfBloodGroup] = useState('B+');
+  const [stfRole, setStfRole] = useState(STAFF_ROLES[0]);
+  const [stfCustomRole, setStfCustomRole] = useState('');
+  const [stfAddress, setStfAddress] = useState('');
+  const [stfPhotoUrl, setStfPhotoUrl] = useState('');
+  const [stfLoading, setStfLoading] = useState(false);
+  const [stfError, setStfError] = useState('');
+  const [staffIdModal, setStaffIdModal] = useState<CompetitionStaffRegistration | null>(null);
+
   const [stfLookupQuery, setStfLookupQuery] = useState('');
   const [stfLookupLoading, setStfLookupLoading] = useState(false);
   const [stfLookupError, setStfLookupError] = useState('');
   const [stfLookupResult, setStfLookupResult] = useState<CompetitionStaffRegistration | null>(null);
   const [downloadingStaffPng, setDownloadingStaffPng] = useState(false);
 
-  // Upload Refs
   const photoCameraRef = useRef<HTMLInputElement>(null);
   const photoGalleryRef = useRef<HTMLInputElement>(null);
-  const idCardCameraRef = useRef<HTMLInputElement>(null);
   const idCardFileRef = useRef<HTMLInputElement>(null);
-  const resultCameraRef = useRef<HTMLInputElement>(null);
   const resultFileRef = useRef<HTMLInputElement>(null);
   const payUploadRef = useRef<HTMLInputElement>(null);
   const staffPhotoCameraRef = useRef<HTMLInputElement>(null);
   const staffPhotoGalleryRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setRegError('');
-    setStfError('');
-  }, [section]);
-
-  // Sync server Clear-All-Data epoch: ONLY wipe device receipts when Admin executes Clear All SAC Data
-  useEffect(() => {
     const wiped = syncDeviceSacResetEpoch(cafeSettings.competitionResetEpoch);
     if (wiped) {
       setDeviceReceipts([]);
       setSubmittedReg(null);
-      setDocModal({ open: false, reg: null });
-      setSubmittedStaff(null);
-      setStaffIdModal(null);
-      setStfLookupResult(null);
+      setDocModal({ open: false, mode: 'slip', reg: null });
     }
   }, [cafeSettings.competitionResetEpoch]);
 
   const loadDeviceReceipts = useCallback(async () => {
-    const wipedBeforeFetch = syncDeviceSacResetEpoch(cafeSettings.competitionResetEpoch);
-    if (wipedBeforeFetch) {
+    if (syncDeviceSacResetEpoch(cafeSettings.competitionResetEpoch)) {
       setDeviceReceipts([]);
-      setSubmittedReg(null);
-      setDocModal({ open: false, reg: null });
       return;
     }
-
     const refs = getDeviceCompetitionReceipts();
     if (refs.length === 0) {
       setDeviceReceipts([]);
       return;
     }
     setDeviceReceiptsLoading(true);
-    setDeviceReceiptsError('');
     try {
       const res = await apiRequest<{
         receipts: CompetitionRegistration[];
@@ -336,89 +452,77 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
           })),
         }),
       });
-
-      const wipedAfterFetch = syncDeviceSacResetEpoch(res.resetEpoch);
-      if (wipedAfterFetch) {
+      if (syncDeviceSacResetEpoch(res.resetEpoch)) {
         clearDeviceCompetitionReceipts();
         setDeviceReceipts([]);
-        setSubmittedReg(null);
-        setDocModal({ open: false, reg: null });
         return;
       }
-
       const activeEpoch = res.resetEpoch || cafeSettings.competitionResetEpoch || '1';
-      const serverByReg = new Map<string, CompetitionRegistration>();
-      for (const r of res.receipts || []) {
-        serverByReg.set(r.registrationNo.toUpperCase(), r);
-      }
-
-      const mergedReceipts: CompetitionRegistration[] = [];
+      const byReg = new Map<string, CompetitionRegistration>();
+      for (const r of res.receipts || []) byReg.set(r.registrationNo.toUpperCase(), r);
+      const merged: CompetitionRegistration[] = [];
       for (const ref of refs) {
         if (ref.resetEpoch && ref.resetEpoch !== activeEpoch) continue;
-        const fresh = serverByReg.get(ref.registrationNo.toUpperCase());
+        const fresh = byReg.get(ref.registrationNo.toUpperCase());
         if (fresh) {
-          saveDeviceCompetitionReceipt({
-            ...ref,
-            receipt: fresh,
-            resetEpoch: activeEpoch,
-          });
-          mergedReceipts.push(fresh);
+          saveDeviceCompetitionReceipt({ ...ref, receipt: fresh, resetEpoch: activeEpoch });
+          merged.push(fresh);
         } else if (ref.receipt) {
-          // Individual form deleted by Admin in Admin Panel — keep user's device receipt intact until Clear All Data
-          mergedReceipts.push(ref.receipt);
+          merged.push(ref.receipt);
         }
       }
-
-      setDeviceReceipts(mergedReceipts);
-    } catch (err) {
-      // Fallback to local cached snapshots on transient network errors
-      const cached = refs
-        .map((r) => r.receipt)
-        .filter((x): x is CompetitionRegistration => Boolean(x));
-      if (cached.length > 0) {
-        setDeviceReceipts(cached);
-      } else {
-        setDeviceReceiptsError(
-          err instanceof Error ? err.message : 'Unable to load this device’s receipts.'
-        );
-      }
+      setDeviceReceipts(merged);
+    } catch {
+      setDeviceReceipts(refs.map((r) => r.receipt).filter((x): x is CompetitionRegistration => Boolean(x)));
     } finally {
       setDeviceReceiptsLoading(false);
     }
   }, [cafeSettings.competitionResetEpoch]);
 
   useEffect(() => {
-    if (section === 'student' && studentSubTab === 'receipts') {
+    if (section === 'receipt') {
       void loadDeviceReceipts();
     }
-  }, [section, studentSubTab, loadDeviceReceipts]);
+  }, [section, loadDeviceReceipts]);
 
-  const handleUpload = async (
-    file: File | undefined,
-    field: 'photo' | 'idcard' | 'result' | 'pay' | 'staff-photo'
-  ) => {
+  const handleUpload = async (file: File | undefined, field: string) => {
     if (!file) return;
+    const isPhoto = field === 'photo' || field === 'staff-photo' || field === 'corr-photo';
+    const validType = isPhoto
+      ? /^image\/(jpeg|jpg|png|webp)$/i.test(file.type)
+      : /^(image\/(jpeg|jpg|png|webp)|application\/pdf)$/i.test(file.type);
+    if (!validType) {
+      const msg = isPhoto ? 'Only JPG/PNG image allowed for photo.' : 'Only JPG/PNG or PDF allowed.';
+      if (field === 'staff-photo') setStfError(msg);
+      else if (field.startsWith('corr-')) setPortalError(msg);
+      else setRegError(msg);
+      return;
+    }
+    if (file.size > maxFileMb * 1024 * 1024) {
+      const msg = `Max file size is ${maxFileMb} MB.`;
+      if (field === 'staff-photo') setStfError(msg);
+      else if (field.startsWith('corr-')) setPortalError(msg);
+      else setRegError(msg);
+      return;
+    }
     setRegError('');
     setStfError('');
+    setPortalError('');
     setUploadingField(field);
     try {
-      const prefixMap = {
-        photo: 'comp-photo',
-        idcard: 'comp-idcard',
-        result: 'comp-result',
-        pay: 'comp-pay',
-        'staff-photo': 'staff-photo',
-      } as const;
-      const maxW = field === 'photo' || field === 'staff-photo' ? 760 : 1280;
-      const url = await compressAndUploadImage(file, prefixMap[field], maxW, '/api/public/upload');
+      const url = await compressAndUploadImage(file, `sac-${field}`, isPhoto ? 760 : 1280, '/api/public/upload');
       if (field === 'photo') setPhotoUrl(url);
       else if (field === 'idcard') setSchoolIdCardUrl(url);
       else if (field === 'result') setPreviousResultUrl(url);
       else if (field === 'pay') setPaymentScreenshotUrl(url);
       else if (field === 'staff-photo') setStfPhotoUrl(url);
+      else if (field === 'corr-photo') setCorrForm((p) => ({ ...p, photoUrl: url }));
+      else if (field === 'corr-idcard') setCorrForm((p) => ({ ...p, schoolIdCardUrl: url }));
+      else if (field === 'corr-result') setCorrForm((p) => ({ ...p, previousResultUrl: url }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to upload file.';
-      if (field.startsWith('staff-')) setStfError(msg);
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      if (field === 'staff-photo') setStfError(msg);
+      else if (field.startsWith('corr-')) setPortalError(msg);
       else setRegError(msg);
     } finally {
       setUploadingField(null);
@@ -428,52 +532,37 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError('');
-
     const cleanMobile = mobile.replace(/\D/g, '');
+    const fullAddress = [village.trim(), block.trim() ? `Block: ${block.trim()}` : '', district.trim()]
+      .filter(Boolean)
+      .join(', ');
+
     if (!fullName.trim() || !fatherName.trim()) {
-      setRegError("Full Name and Father's Name are required.");
+      setRegError(t('छात्र का नाम और पिता का नाम अनिवार्य है।', "Student's Name and Father's Name are required."));
       return;
     }
     if (!dob) {
-      setRegError('Please select Date of Birth.');
+      setRegError(t('कृपया जन्म तिथि चुनें।', 'Please enter Date of Birth.'));
       return;
     }
-    if (!className.trim()) {
-      setRegError('Please select your Class (3rd to 12th).');
-      return;
-    }
-    if (!schoolName.trim() || !address.trim()) {
-      setRegError('School Name and Address are required.');
+    if (!schoolName.trim() || !fullAddress) {
+      setRegError(t('विद्यालय का नाम और ग्राम/पता अनिवार्य है।', 'School Name and Village/Address are required.'));
       return;
     }
     if (!/^\d{10}$/.test(cleanMobile)) {
-      setRegError('Enter a valid 10-digit Mobile Number.');
+      setRegError(t('सही 10 अंकों का मोबाइल नंबर दर्ज करें।', 'Enter a valid 10-digit Mobile Number.'));
       return;
     }
     if (!photoUrl) {
-      setRegError('Please upload your clear Passport Photograph.');
+      setRegError(t('कृपया पासपोर्ट साइज फोटो अपलोड करें।', 'Please upload Passport Photograph.'));
       return;
     }
-    if (!schoolIdCardUrl) {
-      setRegError('Please upload your School ID Card (or Composite Vidyalaya Aadhaar Card).');
+    if (feeRequired && (utr.trim().length < 6 || !paymentScreenshotUrl)) {
+      setRegError('Please enter valid UTR and upload payment screenshot.');
       return;
-    }
-    if (!previousResultUrl) {
-      setRegError('Please upload Previous Class Result/Report or Current Class Fee Report.');
-      return;
-    }
-    if (feeRequired) {
-      if (utr.trim().length < 6) {
-        setRegError('Please enter valid UPI Transaction ID / UTR (min 6 characters).');
-        return;
-      }
-      if (!paymentScreenshotUrl) {
-        setRegError('Please upload UPI payment screenshot.');
-        return;
-      }
     }
     if (!termsAccepted) {
-      setRegError('Please accept the Important Instructions / Terms & Conditions checkbox before submitting.');
+      setRegError(t('कृपया नियम एवं शर्तों पर सहमति दें।', 'Please accept the guidelines & declaration.'));
       return;
     }
 
@@ -486,21 +575,28 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       }>('/api/competition/registrations', {
         method: 'POST',
         body: JSON.stringify({
-          fullName,
-          fatherName,
+          fullName: fullName.trim(),
+          fatherName: fatherName.trim(),
+          motherName: motherName.trim() || undefined,
           dob,
           gender,
           category: deriveCategoryFromClass(className),
           className,
           examMode,
-          schoolName,
+          schoolName: schoolName.trim(),
+          board,
+          academicSession: `${compYear}-${Number(compYear) + 1}`,
           coachingName: coachingName.trim() || undefined,
-          address,
+          address: fullAddress,
+          village: village.trim() || undefined,
+          block: block.trim() || undefined,
+          district: district.trim() || undefined,
           mobile: cleanMobile,
-          email,
+          competitionType: 'BOTH',
           photoUrl,
-          schoolIdCardUrl,
-          previousResultUrl,
+          schoolIdCardUrl: schoolIdCardUrl || undefined,
+          previousResultUrl: previousResultUrl || undefined,
+          guardianConsent: true,
           termsAccepted: true,
           utr: feeRequired ? utr : undefined,
           paymentScreenshotUrl: feeRequired ? paymentScreenshotUrl : undefined,
@@ -524,15 +620,16 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       }
 
       setSubmittedReg(res.registration);
-      setDocModal({ open: true, reg: res.registration });
+      setDocModal({ open: true, mode: 'slip', reg: res.registration });
       setFullName('');
       setFatherName('');
+      setMotherName('');
       setDob('');
       setSchoolName('');
       setCoachingName('');
-      setAddress('');
+      setVillage('');
+      setBlock('');
       setMobile('');
-      setEmail('');
       setPhotoUrl('');
       setSchoolIdCardUrl('');
       setPreviousResultUrl('');
@@ -540,124 +637,172 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       setPaymentScreenshotUrl('');
       setTermsAccepted(false);
     } catch (err) {
-      setRegError(err instanceof Error ? err.message : 'Competition registration failed.');
+      setRegError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
       setRegLoading(false);
     }
   };
 
+  const handleStudentPortalLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPortalError('');
+    setCorrMsg('');
+    const cleanMob = portalMobile.replace(/\D/g, '');
+    if (!portalRegId.trim() || !/^\d{10}$/.test(cleanMob)) {
+      setPortalError('Enter valid Registration ID and 10-digit Mobile Number.');
+      return;
+    }
+    setPortalLoading(true);
+    try {
+      const res = await apiRequest<{
+        registration: CompetitionRegistration;
+        admitCardAvailable: boolean;
+      }>('/api/competition/student/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          registrationNo: portalRegId.trim().toUpperCase(),
+          mobile: cleanMob,
+        }),
+      });
+      setPortalStudent(res.registration);
+      setPortalAdmitAvailable(res.admitCardAvailable);
+      setCorrMode(false);
+      setCorrForm({
+        fullName: res.registration.fullName,
+        fatherName: res.registration.fatherName,
+        schoolName: res.registration.schoolName,
+        address: res.registration.address,
+        photoUrl: res.registration.photoUrl,
+        schoolIdCardUrl: res.registration.schoolIdCardUrl || '',
+        previousResultUrl: res.registration.previousResultUrl || '',
+        note: '',
+      });
+    } catch (err) {
+      setPortalStudent(null);
+      setPortalError(err instanceof Error ? err.message : 'Record not found.');
+    } finally {
+      setPortalLoading(false);
+    }
+  };
+
+  const handleSubmitCorrection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!portalStudent) return;
+    setCorrSaving(true);
+    setPortalError('');
+    try {
+      const res = await apiRequest<{ registration: CompetitionRegistration }>(
+        '/api/competition/student/correction',
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            registrationNo: portalStudent.registrationNo,
+            mobile: portalMobile.replace(/\D/g, ''),
+            updates: {
+              fullName: corrForm.fullName,
+              fatherName: corrForm.fatherName,
+              schoolName: corrForm.schoolName,
+              address: corrForm.address,
+              photoUrl: corrForm.photoUrl,
+              schoolIdCardUrl: corrForm.schoolIdCardUrl,
+              previousResultUrl: corrForm.previousResultUrl,
+            },
+            note: corrForm.note,
+          }),
+        }
+      );
+      setPortalStudent(res.registration);
+      setCorrMode(false);
+      setCorrMsg('Correction submitted! Your form is now Under Verification.');
+    } catch (err) {
+      setPortalError(err instanceof Error ? err.message : 'Failed to submit correction.');
+    } finally {
+      setCorrSaving(false);
+    }
+  };
+
+  const handleVerifyCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVerifyError('');
+    setVerifyResult(null);
+    const cleaned = verifyCode.replace(/^SAC-VERIFY\|/i, '').trim().toUpperCase();
+    if (!cleaned) {
+      setVerifyError('Enter Certificate Number or Registration ID.');
+      return;
+    }
+    setVerifyLoading(true);
+    try {
+      const res = await apiRequest<{
+        verified: boolean;
+        kind: 'CERTIFICATE' | 'REGISTRATION';
+        record: Record<string, unknown>;
+      }>('/api/competition/verify', {
+        method: 'POST',
+        body: JSON.stringify({ code: cleaned }),
+      });
+      setVerifyResult(res);
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Verification failed.');
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  // Staff Portal Handlers
   const handleStaffGateUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
     setGateError('');
     if (!gateAccessId.trim() || !gatePassword.trim()) {
-      setGateError('Please enter both Unique Staff Access ID and Password.');
+      setGateError('Enter both Staff Access ID and Password.');
       return;
     }
     setGateLoading(true);
     try {
-      const res = await apiRequest<{
-        staffAccessToken: string;
-        accessId: string;
-        expiresAt: string;
-      }>('/api/competition/staff/access', {
-        method: 'POST',
-        body: JSON.stringify({
-          accessId: gateAccessId.trim().toUpperCase(),
-          password: gatePassword,
-        }),
-      });
+      const res = await apiRequest<{ staffAccessToken: string; accessId: string }>(
+        '/api/competition/staff/access',
+        {
+          method: 'POST',
+          body: JSON.stringify({ accessId: gateAccessId.trim().toUpperCase(), password: gatePassword }),
+        }
+      );
       setStaffAccessToken(res.staffAccessToken);
       setStaffAccessIdVerified(res.accessId);
       setGatePassword('');
-      setGateError('');
     } catch (err) {
-      setGateError(
-        err instanceof Error
-          ? err.message
-          : 'Invalid Staff Access ID or Password.'
-      );
+      setGateError(err instanceof Error ? err.message : 'Invalid Staff Access credentials.');
     } finally {
       setGateLoading(false);
     }
   };
 
-  const handleLockStaffPortal = () => {
-    setStaffAccessToken('');
-    setStaffAccessIdVerified('');
-    setGatePassword('');
-    setGateError('');
-    setSubmittedStaff(null);
-    setStfLookupResult(null);
-    setStfError('');
-    setStfLookupError('');
-  };
-
   const handleStaffSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setStfError('');
-
-    if (!staffAccessToken) {
-      setGateError('Please unlock the Staff Portal with your unique ID & Password first.');
+    const effectiveRole = stfRole === 'अन्य (Custom)' ? stfCustomRole.trim() : stfRole.trim();
+    if (!stfName.trim() || !effectiveRole || !stfAddress.trim() || !stfPhotoUrl) {
+      setStfError('Please fill all details and upload a passport photo.');
       return;
     }
-
-    const effectiveRole =
-      stfRole === 'अन्य (Custom)' ? stfCustomRole.trim() : stfRole.trim();
-
-    if (!stfName.trim()) {
-      setStfError('सदस्य का नाम (Member Name) is required.');
-      return;
-    }
-    if (!stfBloodGroup.trim()) {
-      setStfError('ब्लड ग्रुप (Blood Group) is required.');
-      return;
-    }
-    if (!effectiveRole) {
-      setStfError('कृपया पद (Designation) चुनें या लिखें।');
-      return;
-    }
-    if (!stfAddress.trim()) {
-      setStfError('पता (Address) is required.');
-      return;
-    }
-    if (!stfPhotoUrl) {
-      setStfError('ID कार्ड बनाने के लिए पासपोर्ट साइज फोटो अपलोड करें।');
-      return;
-    }
-
     setStfLoading(true);
     try {
-      const res = await apiRequest<{ staff: CompetitionStaffRegistration }>(
-        '/api/competition/staff',
-        {
-          method: 'POST',
-          headers: {
-            'X-Staff-Access-Token': staffAccessToken,
-          },
-          body: JSON.stringify({
-            fullName: stfName,
-            bloodGroup: stfBloodGroup,
-            role: effectiveRole,
-            address: stfAddress,
-            photoUrl: stfPhotoUrl,
-          }),
-        }
-      );
-      setSubmittedStaff(res.staff);
+      const res = await apiRequest<{ staff: CompetitionStaffRegistration }>('/api/competition/staff', {
+        method: 'POST',
+        headers: { 'X-Staff-Access-Token': staffAccessToken },
+        body: JSON.stringify({
+          fullName: stfName.trim(),
+          bloodGroup: stfBloodGroup,
+          role: effectiveRole,
+          address: stfAddress.trim(),
+          photoUrl: stfPhotoUrl,
+        }),
+      });
       setStaffIdModal(res.staff);
       setStfName('');
       setStfCustomRole('');
       setStfAddress('');
       setStfPhotoUrl('');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Staff registration failed.';
-      if (/authentication required|verify your unique staff id/i.test(msg)) {
-        setStaffAccessToken('');
-        setStaffAccessIdVerified('');
-        setGateError(msg);
-      } else {
-        setStfError(msg);
-      }
+      setStfError(err instanceof Error ? err.message : 'Staff ID card creation failed.');
     } finally {
       setStfLoading(false);
     }
@@ -667,12 +812,8 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
     e.preventDefault();
     setStfLookupError('');
     setStfLookupResult(null);
-    if (!staffAccessToken) {
-      setGateError('Please unlock the Staff Portal with your unique ID & Password first.');
-      return;
-    }
     if (!stfLookupQuery.trim()) {
-      setStfLookupError('Enter Member ID (e.g., SAC-2026-001) or Member Name.');
+      setStfLookupError('Enter Member ID or Name.');
       return;
     }
     setStfLookupLoading(true);
@@ -681,77 +822,101 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         '/api/competition/staff/lookup',
         {
           method: 'POST',
-          headers: {
-            'X-Staff-Access-Token': staffAccessToken,
-          },
+          headers: { 'X-Staff-Access-Token': staffAccessToken },
           body: JSON.stringify({ query: stfLookupQuery.trim() }),
         }
       );
       setStfLookupResult(res.staff);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Staff ID card not found.';
-      if (/authentication required|verify your unique staff id/i.test(msg)) {
-        setStaffAccessToken('');
-        setStaffAccessIdVerified('');
-        setGateError(msg);
-      } else {
-        setStfLookupError(msg);
-      }
+      setStfLookupError(err instanceof Error ? err.message : 'Member ID card not found.');
     } finally {
       setStfLookupLoading(false);
     }
   };
 
+  const filteredMeritList = useMemo(
+    () =>
+      (summary?.meritList || []).filter(
+        (m) => resultClassFilter === 'ALL' || m.className === resultClassFilter
+      ),
+    [summary?.meritList, resultClassFilter]
+  );
+
+  const filteredResultFiles = useMemo(
+    () =>
+      publishedResultFiles.filter(
+        (f) => resultClassFilter === 'ALL' || f.className === resultClassFilter
+      ),
+    [publishedResultFiles, resultClassFilter]
+  );
+
+  const navItems: Array<{
+    id: SamratPortalSection;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+  }> = [
+    { id: 'apply', label: t('आवेदन व जानकारी', 'Apply & Info'), icon: FileText },
+    { id: 'receipt', label: t('मेरी रसीद / स्टेटस', 'My Receipt'), icon: UserCheck },
+    { id: 'results', label: t('परिणाम व फाइलें', 'Results & Files'), icon: Trophy },
+    { id: 'gallery-contact', label: t('गैलरी व संपर्क', 'Gallery & Contact'), icon: ImageIcon },
+    { id: 'staff', label: t('स्टाफ ID कार्ड', 'Staff ID Card'), icon: IdCard },
+  ];
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100">
-      {/* Header */}
+      {/* Clean Sticky Top Header */}
       <header className="w-full border-b border-amber-200/80 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md sticky top-0 z-30 print:hidden">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={onBack}
-              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer shrink-0"
+              className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer shrink-0"
               aria-label="Back"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
             <img
-              src={SAMRAT_CLUB_LOGO_URL}
-              alt="Samrat Ashok Club"
+              src={branding.logoUrl}
+              alt={branding.orgName}
               referrerPolicy="no-referrer"
               className="w-10 h-10 rounded-full object-contain bg-white border border-amber-300 p-0.5 shrink-0"
             />
             <div className="min-w-0">
-              <span className="font-display text-sm sm:text-base font-extrabold tracking-tight text-[#8B1E1E] dark:text-amber-300 block truncate">
-                Samrat Ashok Club
+              <span className="font-aparajita text-base sm:text-lg font-extrabold leading-tight text-[#8B1E1E] dark:text-amber-300 block truncate">
+                {branding.orgName}
               </span>
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block truncate">
-                {subjectsText} · {cafeSettings.competitionBannerSub || 'शाखा अशोक विहार देवकली'}
+              <span className="font-aparajita text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-400 block truncate">
+                {branding.branchText}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang((l) => (l === 'hi' ? 'en' : 'hi'))}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[#8B1E1E] dark:text-amber-300 text-xs font-bold cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              {lang === 'hi' ? 'EN' : 'हिन्दी'}
+            </button>
             <a
-              href={
-                cafeSettings.whatsappLink ||
-                buildWhatsAppUrl(
-                  settings.primaryMobile,
-                  `Hello Samrat Ashok Club Helpdesk, I need assistance regarding the competition.`
-                )
-              }
+              href={buildWhatsAppUrl(
+                sacContactMobile,
+                `Hello ${branding.orgName} Helpdesk, I need information regarding the competition.`
+              )}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold"
             >
               <MessageCircle className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Helpdesk</span>
+              <span className="hidden sm:inline">{t('हेल्पडेस्क', 'Helpdesk')}</span>
             </a>
             <button
               type="button"
               onClick={onToggleTheme}
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -759,1515 +924,1403 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
           </div>
         </div>
 
-        {/* Mode Switcher Bar */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {[
-            { id: 'student' as const, label: 'Student Form & My Receipt', icon: GraduationCap },
-            { id: 'staff' as const, label: 'Management Staff & ID Card', icon: IdCard },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setSection(item.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[#8B1E1E] text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {item.label}
-              </button>
-            );
-          })}
+        {/* Simple 5-Tab Navigation Bar */}
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 pb-2.5 pt-1 overflow-x-auto no-scrollbar">
+          <div className="inline-flex sm:flex items-center gap-1.5 min-w-max sm:min-w-0">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-[#8B1E1E] text-white shadow-xs'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {/* SECTION 1: STUDENT COMPETITION FORM & DEVICE-ONLY FORM RECEIPT (NO ADMIT CARD DOWNLOAD) */}
-        {section === 'student' && (
-          <>
-            {/* Competition Banner & Live Schedule Strip (Shown ONLY in Student Form & My Receipt) */}
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4 print:hidden">
-              <img
-                src={SAMRAT_CLUB_BANNER_URL}
-                alt="Samrat Ashok Club Shakha Ashok Vihar Deokali"
-                referrerPolicy="no-referrer"
-                className="w-full max-h-32 object-contain rounded-xl bg-white p-1 border border-slate-200"
-              />
-
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-[#8B1E1E] dark:text-amber-400">
-                    {studentPortalOpen
-                      ? `${compHeading} · ${subjectsText} (${compYear})`
-                      : `${compHeading} · ${subjectsText}`}
-                  </p>
-                  <h1 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5">
-                    {cafeSettings.competitionTitle}
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* ======================== TAB 1: APPLY & INFO ======================== */}
+        {section === 'apply' && (
+          <div className="space-y-6">
+            {/* Official SAC Header Banner (Images 4, 5, 6, 7, 8 — Aparajita font, side logo, no clipping) */}
+            <section className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-[#8B1E1E]/25 dark:border-amber-900/50 p-5 sm:p-7 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 text-center sm:text-left">
+                <img
+                  src={branding.logoUrl}
+                  alt={branding.orgName}
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-contain bg-white border-2 border-amber-400 p-1 shadow-xs shrink-0"
+                />
+                <div className="min-w-0 flex-1 text-center">
+                  <h1 className="font-aparajita text-3xl sm:text-5xl font-extrabold text-[#8B1E1E] dark:text-amber-300 leading-tight break-words">
+                    {branding.orgName}
                   </h1>
-                  {studentPortalOpen ? (
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                      <span className="inline-flex items-center gap-1.5 font-mono-num">
-                        <Calendar className="w-3.5 h-3.5 text-[#8B1E1E] dark:text-amber-400" />
-                        Exam Date:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {formatDisplayDate(cafeSettings.competitionExamDate)}
-                        </strong>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 font-mono-num">
-                        <Clock className="w-3.5 h-3.5 text-[#0F2C5C] dark:text-blue-400" />
-                        Exam Time:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {cafeSettings.competitionExamTiming}
-                        </strong>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-[#0B4F28] dark:text-emerald-400" />
-                        Center:{' '}
-                        <strong className="text-slate-900 dark:text-white">
-                          {cafeSettings.competitionExamCenter}
-                        </strong>
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="mt-2.5 inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                      <Lock className="w-3.5 h-3.5 shrink-0" />
-                      <span>{windowStatus.reason}</span>
-                    </div>
+                  <p className="font-aparajita text-lg sm:text-2xl font-bold text-[#0F2C5C] dark:text-blue-300 leading-snug mt-0.5 break-words">
+                    {branding.branchText}
+                  </p>
+                  {showSubtitle && subtitleText && (
+                    <p className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 mt-1.5">
+                      {subtitleText}
+                    </p>
                   )}
                 </div>
+              </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-bold">
-                  <span
-                    className={`px-3 py-1.5 rounded-xl border ${
-                      studentPortalOpen
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                        : 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
-                    }`}
-                  >
-                    Student Form: {studentPortalOpen ? 'OPEN' : 'CLOSED'}
+              {/* Bold Centred Editable Competition Title (Image 6) */}
+              <div className="rounded-2xl bg-gradient-to-r from-[#0F2C5C] via-[#1B3A70] to-[#0F2C5C] text-white px-4 py-3.5 text-center shadow-xs">
+                <h2 className="font-display text-sm sm:text-lg font-extrabold tracking-wide uppercase leading-snug">
+                  {branding.compTitle}
+                </h2>
+              </div>
+
+              {/* Editable & Hideable Entry Fee / Free Entry Strip (Image 7) + Status */}
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {showEntryFeeBadge && entryFeeLabel && (
+                  <span className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-extrabold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {entryFeeLabel}
                   </span>
-                  <span
-                    className={`px-3 py-1.5 rounded-xl border ${
-                      staffPortalOpen
-                        ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-300'
-                        : 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
-                    }`}
-                  >
-                    Staff Portal: {staffPortalOpen ? 'OPEN' : 'CLOSED'}
-                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold border ${
+                    studentPortalOpen
+                      ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-300'
+                      : 'bg-red-50 dark:bg-red-950/60 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  {studentPortalOpen ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  {studentPortalOpen ? t('ऑनलाइन फॉर्म चालू है (OPEN)', 'Registration OPEN') : t('फॉर्म बंद है (CLOSED)', 'Registration CLOSED')}
+                </span>
+              </div>
+
+              {/* Compact Key Exam Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-2xl bg-amber-50/70 dark:bg-slate-800/70 border border-amber-200/70 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                  <Calendar className="w-4 h-4 text-[#8B1E1E] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-500 dark:text-slate-400 uppercase text-[10px]">
+                      {t('परीक्षा दिनांक', 'Exam Date')}
+                    </p>
+                    <p className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      {formatDisplayDate(cafeSettings.competitionExamDate)}
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-amber-50/70 dark:bg-slate-800/70 border border-amber-200/70 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                  <Clock className="w-4 h-4 text-[#0F2C5C] dark:text-blue-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-500 dark:text-slate-400 uppercase text-[10px]">
+                      {t('परीक्षा व रिपोर्टिंग समय', 'Exam & Reporting Time')}
+                    </p>
+                    <p className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      {cafeSettings.competitionExamTiming}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Reporting: {cafeSettings.competitionReportingTime}
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-2xl bg-amber-50/70 dark:bg-slate-800/70 border border-amber-200/70 dark:border-slate-700 p-3.5 flex items-start gap-2.5">
+                  <MapPin className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-slate-500 dark:text-slate-400 uppercase text-[10px]">
+                      {t('परीक्षा केंद्र', 'Exam Centre')}
+                    </p>
+                    <p className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      {cafeSettings.competitionExamCenter || 'COMPOSITE VIDYALAYA DEOKALI'}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div className="max-w-3xl mx-auto space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStudentSubTab('form')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                    studentSubTab === 'form'
-                      ? 'bg-[#8B1E1E] text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Application Form ({compYear})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStudentSubTab('receipts')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                    studentSubTab === 'receipts'
-                      ? 'bg-[#8B1E1E] text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  My Form Receipt (This Device)
-                </button>
-              </div>
-              <span className="px-3 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold">
-                {feeRequired ? `Exam Fee: ₹${cafeSettings.competitionFeeAmount}` : 'पूर्णतया निःशुल्क (Free Entry)'}
-              </span>
-            </div>
-
-            {studentSubTab === 'form' && (
-              <>
-                {!studentPortalOpen ? (
-                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/60 p-8 sm:p-10 text-center space-y-4 shadow-xs">
-                    <div className="w-16 h-16 rounded-2xl bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
-                      <Lock className="w-8 h-8" />
-                    </div>
-                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
-                      अभी फॉर्म बंद है (Form is Closed)
-                    </h2>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
-                      {windowStatus.reason}
+            {/* Student Registration Form Section */}
+            {submittedReg && (
+              <div className="rounded-3xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="font-display text-base font-extrabold text-emerald-900 dark:text-emerald-200">
+                      {t('आवेदन सफलतापूर्वक जमा हो गया!', 'Application Submitted Successfully!')}
+                    </h3>
+                    <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
+                      Reg ID: <strong>{submittedReg.registrationNo}</strong> · Name: <strong>{submittedReg.fullName}</strong> · Class: <strong>{submittedReg.className}</strong>
                     </p>
-                    <div className="flex flex-wrap justify-center gap-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setStudentSubTab('receipts')}
-                        className="px-5 py-2.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                      >
-                        View My Submitted Form Receipt
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onBack}
-                        className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                      >
-                        Back to Portal
-                      </button>
-                    </div>
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1">
+                      {t(
+                        'आपकी A4 फॉर्म रसीद तैयार है। प्रवेश पत्र (Admit Card) एडमिन द्वारा प्रिंट/जारी किया जाएगा।',
+                        'Your A4 Form Submission Receipt is ready. Official Admit Card is issued/printed by Admin.'
+                      )}
+                    </p>
                   </div>
-                ) : (
-                  <div className="space-y-4">
-                    {submittedReg && (
-                      <div className="rounded-3xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-300 dark:border-emerald-800 p-5 flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                            Application Form Submitted! (Admit Card Sent to Admin Panel)
-                          </p>
-                          <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                            {submittedReg.fullName} ({submittedReg.className}) · Reg. No:{' '}
-                            <span className="font-mono-num text-[#0F2C5C] dark:text-blue-400">
-                              {submittedReg.registrationNo}
-                            </span>
-                          </p>
-                          <p className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
-                            आपका Admit Card Admin Panel में सुरक्षित Save हो गया है और परीक्षा केंद्र पर वितरित किया जाएगा।
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setDocModal({ open: true, reg: submittedReg })}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          View Application Form Receipt
-                        </button>
-                      </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setDocModal({ open: true, mode: 'slip', reg: submittedReg })}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    {t('A4 रसीद देखें / PDF', 'Open A4 Receipt')}
+                  </button>
+                  <a
+                    href={buildWhatsAppUrl(
+                      sacContactMobile,
+                      `Namaste ${branding.orgName}, my application is submitted.\nReg ID: ${submittedReg.registrationNo}\nName: ${submittedReg.fullName}\nClass: ${submittedReg.className}\nSchool: ${submittedReg.schoolName}`
                     )}
-
-                    {/* Form Intro & Dynamic Schedule Card (Matches SAC DEOKALI Google Form Header) */}
-                    <div className="rounded-3xl bg-white dark:bg-slate-900 border-t-[8px] border-t-[#8B1E1E] border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-7 shadow-xs space-y-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
-                        <img
-                          src={SAMRAT_CLUB_LOGO_URL}
-                          alt="Samrat Ashok Club"
-                          referrerPolicy="no-referrer"
-                          className="w-20 h-20 rounded-2xl object-contain bg-white border border-amber-200 p-1 mx-auto sm:mx-0 shrink-0"
-                        />
-                        <div className="text-center sm:text-left">
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-[#8B1E1E] dark:text-amber-400">
-                            {compHeading}
-                          </p>
-                          <h2 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white mt-0.5">
-                            APPLICATION FORM {compYear}
-                          </h2>
-                          <p className="text-xs sm:text-sm font-semibold text-slate-600 dark:text-slate-300">
-                            {cafeSettings.competitionTitle}
-                          </p>
-                        </div>
-                      </div>
-
-                      {introLines.length > 0 && (
-                        <ul className="space-y-2 text-xs sm:text-sm text-slate-800 dark:text-slate-200 list-disc pl-5">
-                          {introLines.map((line, i) => (
-                            <li key={i} className="leading-relaxed">
-                              {line}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {/* Dynamic Admin-Controlled Form Dates & Exam Info */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 text-xs">
-                        <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 px-3.5 py-2.5">
-                          <span className="font-bold text-[#8B1E1E] dark:text-amber-400 block">
-                            फॉर्म जारी दिनांक (Form Start Date &amp; Time):
-                          </span>
-                          <strong className="font-mono-num text-slate-900 dark:text-white mt-0.5 block">
-                            {formatCompetitionScheduleDisplay(cafeSettings.competitionFormStartAt)}
-                          </strong>
-                        </div>
-                        <div className="rounded-xl bg-red-50/70 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 px-3.5 py-2.5">
-                          <span className="font-bold text-red-700 dark:text-red-400 block">
-                            फॉर्म भरने की अंतिम तिथि (Last Date &amp; Time):
-                          </span>
-                          <strong className="font-mono-num text-slate-900 dark:text-white mt-0.5 block">
-                            {formatCompetitionScheduleDisplay(cafeSettings.competitionFormEndAt)}
-                          </strong>
-                        </div>
-                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5">
-                          <span className="font-bold text-slate-500 dark:text-slate-400 block">
-                            परीक्षा दिनांक व समय (Exam Date &amp; Time):
-                          </span>
-                          <strong className="font-mono-num text-slate-900 dark:text-white mt-0.5 block">
-                            {formatDisplayDate(cafeSettings.competitionExamDate)} · {cafeSettings.competitionExamTiming}
-                          </strong>
-                        </div>
-                        <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5">
-                          <span className="font-bold text-slate-500 dark:text-slate-400 block">
-                            प्रवेश शुल्क (Entry Fee):
-                          </span>
-                          <strong className="text-emerald-700 dark:text-emerald-400 mt-0.5 block">
-                            {feeRequired
-                              ? `₹${cafeSettings.competitionFeeAmount} (UPI Payment)`
-                              : 'पूर्णतया निःशुल्क (Free Entry)'}
-                          </strong>
-                        </div>
-                        <div className="sm:col-span-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5">
-                          <span className="font-bold text-slate-500 dark:text-slate-400 block">
-                            परीक्षा केंद्र / स्थान (Exam Venue / Center):
-                          </span>
-                          <strong className="text-slate-900 dark:text-white mt-0.5 block">
-                            {cafeSettings.competitionExamCenter}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Google Form Style Card Inputs */}
-                    <form onSubmit={handleStudentSubmit} className="space-y-4">
-                      {/* Full Name & Father's Name */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-4">
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                            Full Name <span className="text-red-600">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={fullName}
-                            onChange={(e) => setFullName(e.target.value)}
-                            placeholder="Your answer"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                            Father&apos;s Name <span className="text-red-600">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={fatherName}
-                            onChange={(e) => setFatherName(e.target.value)}
-                            placeholder="Your answer"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                              Date of Birth <span className="text-red-600">*</span>
-                            </label>
-                            <input
-                              type="date"
-                              required
-                              value={dob}
-                              onChange={(e) => setDob(e.target.value)}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                              Gender <span className="text-red-600">*</span>
-                            </label>
-                            <div className="grid grid-cols-2 gap-2.5">
-                              {(['Male', 'Female'] as Gender[]).map((g) => (
-                                <button
-                                  key={g}
-                                  type="button"
-                                  onClick={() => setGender(g)}
-                                  className={`py-2.5 rounded-xl text-xs font-bold border cursor-pointer transition-colors flex items-center justify-center gap-2 ${
-                                    gender === g
-                                      ? 'bg-[#8B1E1E] text-white border-[#8B1E1E]'
-                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
-                                      gender === g ? 'border-white' : 'border-slate-400'
-                                    }`}
-                                  >
-                                    {gender === g && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                                  </span>
-                                  {g}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Class (3rd to 12th) & Exam Mode (Hindi / English) */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-5">
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-2.5">
-                            Class <span className="text-red-600">*</span>
-                          </label>
-                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                            {CLASS_OPTIONS.map((cls) => {
-                              const selected = className === cls;
-                              return (
-                                <button
-                                  key={cls}
-                                  type="button"
-                                  onClick={() => setClassName(cls)}
-                                  className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
-                                    selected
-                                      ? 'bg-[#8B1E1E] text-white border-[#8B1E1E]'
-                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                                      selected ? 'border-white' : 'border-slate-400'
-                                    }`}
-                                  >
-                                    {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                                  </span>
-                                  <span>{cls}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-2.5">
-                            Exam Mode (परीक्षा का माध्यम) <span className="text-red-600">*</span>
-                          </label>
-                          <div className="grid grid-cols-2 gap-3 max-w-sm">
-                            {(
-                              [
-                                { id: 'Hindi' as const, label: 'हिन्दी (Hindi)' },
-                                { id: 'English' as const, label: 'English' },
-                              ] as const
-                            ).map((modeOpt) => {
-                              const selected = examMode === modeOpt.id;
-                              return (
-                                <button
-                                  key={modeOpt.id}
-                                  type="button"
-                                  onClick={() => setExamMode(modeOpt.id)}
-                                  className={`py-2.5 px-4 rounded-xl border text-xs font-bold flex items-center gap-2 cursor-pointer transition-colors ${
-                                    selected
-                                      ? 'bg-[#0F2C5C] text-white border-[#0F2C5C]'
-                                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                                      selected ? 'border-white' : 'border-slate-400'
-                                    }`}
-                                  >
-                                    {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
-                                  </span>
-                                  <span>{modeOpt.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* School, Institute/Coaching, Address, Mobile */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-4">
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                            School Name <span className="text-red-600">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={schoolName}
-                            onChange={(e) => setSchoolName(e.target.value)}
-                            placeholder="Your answer"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                            Institute/Coaching Name (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={coachingName}
-                            onChange={(e) => setCoachingName(e.target.value)}
-                            placeholder="Your answer"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                            Address <span className="text-red-600">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={address}
-                            onChange={(e) => setAddress(e.target.value)}
-                            placeholder="Village / Mohalla, Post, District"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                              Mobile Number (10 digits) <span className="text-red-600">*</span>
-                            </label>
-                            <input
-                              type="tel"
-                              required
-                              maxLength={10}
-                              value={mobile}
-                              onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                              placeholder="10-digit mobile number"
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-bold text-slate-900 dark:text-white mb-1.5">
-                              Email ID (Optional)
-                            </label>
-                            <input
-                              type="email"
-                              value={email}
-                              onChange={(e) => setEmail(e.target.value)}
-                              placeholder="example@gmail.com"
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Photograph + Acceptable Photo Sample Guide */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                              Photograph <span className="text-red-600">*</span>
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                              {cafeSettings.competitionPhotoInstruction ||
-                                'आप के द्वारा UPLOAD की गई PHOTO साफ-सुथरा व CROP की गई होनी चाहिए। (अन्यथा आपकी पात्रता रद्द की जा सकती है।) दिए गए PHOTO SAMPLE के अनुसार ही विद्यार्थी अपना फोटो UPLOAD करेंगे।'}
-                            </p>
-                          </div>
-                          {photoUrl && (
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold shrink-0">
-                              Uploaded
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Visual Sample Guide (Acceptable vs Unacceptable) */}
-                        <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden text-[11px]">
-                          <div className="bg-emerald-600 text-white font-bold px-3 py-1 text-center">
-                            Samples of Acceptable Photographs (सही फोटो)
-                          </div>
-                          <div className="grid grid-cols-3 gap-2 p-2.5 bg-emerald-50/50 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-200">
-                            <div className="flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Clear &amp; Straight Face</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Properly Cropped Passport Size</span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Bright &amp; Plain Background</span>
-                            </div>
-                          </div>
-                          <div className="bg-red-600 text-white font-bold px-3 py-1 text-center">
-                            Samples of Unacceptable Photographs (अमान्य फोटो)
-                          </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-red-50/50 dark:bg-red-950/20 text-red-800 dark:text-red-300">
-                            <div className="flex items-center gap-1">
-                              <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                              <span>Sunglasses / Goggles</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                              <span>Group / Side Selfie</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                              <span>Dark / Blurry Face</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                              <span>Cap / Mask Covered</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {photoUrl && (
-                          <img
-                            src={photoUrl}
-                            alt="Candidate preview"
-                            className="w-28 h-32 object-cover rounded-xl border-2 border-emerald-500 bg-white mx-auto shadow-xs"
-                          />
-                        )}
-
-                        <input
-                          ref={photoCameraRef}
-                          type="file"
-                          accept="image/*"
-                          capture="user"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'photo');
-                          }}
-                        />
-                        <input
-                          ref={photoGalleryRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'photo');
-                          }}
-                        />
-                        <div className="grid grid-cols-2 gap-2.5 max-w-sm">
-                          <button
-                            type="button"
-                            onClick={() => photoCameraRef.current?.click()}
-                            disabled={uploadingField === 'photo'}
-                            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            Take Photo
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => photoGalleryRef.current?.click()}
-                            disabled={uploadingField === 'photo'}
-                            className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                          >
-                            {uploadingField === 'photo' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <ImagePlus className="w-3.5 h-3.5" />
-                            )}
-                            Add Photo File
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* School ID Card Upload (Image or PDF) */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                              School ID Card <span className="text-red-600">*</span>
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                              {cafeSettings.competitionSchoolIdInstruction ||
-                                'AADHAAR CARD ONLY FOR COMPOSITE VIDYALAYA / आधार कार्ड केवल कॉम्पोजिट विद्यालय के विद्यार्थियों के लिए मान्य है। जिस पर आपका नाम, पिता का नाम व Class लिखा गया हो तथा जिसे आपके विद्यालय द्वारा जारी किया गया हो।'}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              Upload 1 supported file: PDF or image. Max 10 MB.
-                            </p>
-                          </div>
-                          {schoolIdCardUrl && (
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold shrink-0">
-                              Uploaded
-                            </span>
-                          )}
-                        </div>
-
-                        {schoolIdCardUrl && (
-                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-3">
-                            {isPdfUrl(schoolIdCardUrl) ? (
-                              <div className="flex items-center gap-2 text-xs font-bold text-[#0F2C5C] dark:text-blue-400">
-                                <FileCheck2 className="w-5 h-5" />
-                                <span>School ID Card PDF Uploaded</span>
-                              </div>
-                            ) : (
-                              <img
-                                src={schoolIdCardUrl}
-                                alt="School ID preview"
-                                className="h-20 rounded-lg object-contain border border-slate-300 bg-white"
-                              />
-                            )}
-                          </div>
-                        )}
-
-                        <input
-                          ref={idCardCameraRef}
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'idcard');
-                          }}
-                        />
-                        <input
-                          ref={idCardFileRef}
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'idcard');
-                          }}
-                        />
-                        <div className="flex flex-wrap gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => idCardCameraRef.current?.click()}
-                            disabled={uploadingField === 'idcard'}
-                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            Camera
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => idCardFileRef.current?.click()}
-                            disabled={uploadingField === 'idcard'}
-                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                          >
-                            {uploadingField === 'idcard' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <FileUp className="w-3.5 h-3.5" />
-                            )}
-                            Add File (Image / PDF)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Previous Class Result OR Current Class Fee Report */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                              Previous Class Result/Report OR Current Class Fee Report{' '}
-                              <span className="text-red-600">*</span>
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                              {cafeSettings.competitionResultInstruction ||
-                                'अपनी पिछली कक्षा के Result या वर्तमान कक्षा की Fee Report की साफ-सुथरा व CROP की गई फोटो / PDF UPLOAD करें।'}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              Upload 1 supported file: PDF or image. Max 10 MB.
-                            </p>
-                          </div>
-                          {previousResultUrl && (
-                            <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold shrink-0">
-                              Uploaded
-                            </span>
-                          )}
-                        </div>
-
-                        {previousResultUrl && (
-                          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 inline-flex items-center gap-3">
-                            {isPdfUrl(previousResultUrl) ? (
-                              <div className="flex items-center gap-2 text-xs font-bold text-[#0F2C5C] dark:text-blue-400">
-                                <FileCheck2 className="w-5 h-5" />
-                                <span>Result / Fee Report PDF Uploaded</span>
-                              </div>
-                            ) : (
-                              <img
-                                src={previousResultUrl}
-                                alt="Previous Result preview"
-                                className="h-20 rounded-lg object-contain border border-slate-300 bg-white"
-                              />
-                            )}
-                          </div>
-                        )}
-
-                        <input
-                          ref={resultCameraRef}
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'result');
-                          }}
-                        />
-                        <input
-                          ref={resultFileRef}
-                          type="file"
-                          accept="image/*,application/pdf"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'result');
-                          }}
-                        />
-                        <div className="flex flex-wrap gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => resultCameraRef.current?.click()}
-                            disabled={uploadingField === 'result'}
-                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            Camera
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => resultFileRef.current?.click()}
-                            disabled={uploadingField === 'result'}
-                            className="inline-flex items-center gap-1.5 py-2 px-3.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                          >
-                            {uploadingField === 'result' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <FileUp className="w-3.5 h-3.5" />
-                            )}
-                            Add File (Image / PDF)
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Optional UPI Fee Block (Only if Admin Enables Fee > 0) */}
-                      {feeRequired && (
-                        <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 p-5 space-y-4">
-                          <div>
-                            <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                              Competition Exam Fee — ₹{cafeSettings.competitionFeeAmount}
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-400">
-                              Scan the UPI QR or pay via UPI app and upload your payment screenshot + UTR below.
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-[180px_1fr] gap-4 items-center">
-                            <div className="bg-white p-3 rounded-2xl border border-slate-200 text-center mx-auto">
-                              <QrCodeDisplay
-                                value={buildUpiUri(
-                                  settings.upiId,
-                                  settings.upiPayeeName,
-                                  Number(cafeSettings.competitionFeeAmount || 0),
-                                  'Samrat Ashok Club Competition'
-                                )}
-                                size={140}
-                              />
-                            </div>
-                            <div className="space-y-3">
-                              <div>
-                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                                  UPI Transaction ID / UTR *
-                                </label>
-                                <input
-                                  type="text"
-                                  required={feeRequired}
-                                  value={utr}
-                                  onChange={(e) => setUtr(e.target.value)}
-                                  placeholder="Enter 12-digit UTR"
-                                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono-num"
-                                />
-                              </div>
-                              <div>
-                                <input
-                                  ref={payUploadRef}
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    e.target.value = '';
-                                    void handleUpload(f, 'pay');
-                                  }}
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => payUploadRef.current?.click()}
-                                  disabled={uploadingField === 'pay'}
-                                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  {uploadingField === 'pay' ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <ImagePlus className="w-3.5 h-3.5" />
-                                  )}
-                                  {paymentScreenshotUrl
-                                    ? 'Change Payment Screenshot'
-                                    : 'Upload Payment Screenshot *'}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Editable Important Instructions & Terms & Conditions */}
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-amber-300/80 dark:border-amber-900/60 p-5 space-y-3">
-                        <div className="flex items-center gap-2 text-[#8B1E1E] dark:text-amber-400">
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                          <h3 className="font-display text-sm sm:text-base font-extrabold">
-                            महत्वपूर्ण निर्देश (Important Instructions &amp; Terms)
-                          </h3>
-                        </div>
-
-                        <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300 list-disc pl-5">
-                          <li>
-                            <strong>परीक्षा दिनांक एवं केंद्र:</strong>{' '}
-                            {formatDisplayDate(cafeSettings.competitionExamDate)} (समय:{' '}
-                            {cafeSettings.competitionExamTiming} · रिपोर्टिंग:{' '}
-                            {cafeSettings.competitionReportingTime}) —{' '}
-                            <strong>{cafeSettings.competitionExamCenter}</strong>
-                          </li>
-                          {termLines.map((line, i) => (
-                            <li key={i} className="leading-relaxed">
-                              {line}
-                            </li>
-                          ))}
-                        </ul>
-
-                        <label className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-start gap-2.5 cursor-pointer text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
-                          <input
-                            type="checkbox"
-                            required
-                            checked={termsAccepted}
-                            onChange={(e) => setTermsAccepted(e.target.checked)}
-                            className="mt-0.5 w-4 h-4 accent-[#8B1E1E] shrink-0"
-                          />
-                          <span>
-                            मैंने सभी महत्वपूर्ण निर्देश, परीक्षा नियम एवं शर्तें पढ़ ली हैं और फॉर्म में दर्ज सभी जानकारी सत्य है। *
-                          </span>
-                        </label>
-                      </div>
-
-                      {regError && (
-                        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                          {regError}
-                        </div>
-                      )}
-
-                      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Submit करते ही आपको Form Receipt मिलेगी। Admit Card परीक्षा केंद्र पर वितरित होगा।
-                        </p>
-                        <button
-                          type="submit"
-                          disabled={regLoading || uploadingField !== null}
-                          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#8B1E1E] hover:bg-[#701616] text-white text-sm font-bold cursor-pointer disabled:opacity-60 shadow-sm"
-                        >
-                          {regLoading ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <BadgeCheck className="w-4 h-4" />
-                          )}
-                          Submit Application Form
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                )}
-              </>
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp
+                  </a>
+                </div>
+              </div>
             )}
 
-            {/* DEVICE-BOUND PRIVATE RECEIPTS TAB (Strictly this device's submissions ONLY — NO Admit Card) */}
-            {studentSubTab === 'receipts' && (
-              <div className="space-y-5">
-                <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-xs space-y-3">
-                  <div className="flex items-start gap-3">
-                    <div className="w-11 h-11 rounded-2xl bg-[#0F2C5C] text-white flex items-center justify-center shrink-0">
-                      <ShieldCheck className="w-5 h-5" />
+            {!studentPortalOpen ? (
+              <div className="rounded-3xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-6 text-center space-y-3">
+                <Lock className="w-8 h-8 text-[#8B1E1E] dark:text-amber-300 mx-auto" />
+                <h3 className="font-display text-base font-extrabold text-[#8B1E1E] dark:text-amber-200">
+                  {t('छात्र ऑनलाइन पंजीकरण अभी बंद है', 'Student Online Registration is Currently Closed')}
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 max-w-xl mx-auto">
+                  {windowStatus.reason}
+                </p>
+                <div className="pt-2 flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSection('receipt')}
+                    className="px-4 py-2 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
+                  >
+                    {t('मेरी रसीद / स्टेटस देखें', 'Check My Receipt / Status')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSection('results')}
+                    className="px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    {t('परिणाम देखें', 'View Results')}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleStudentSubmit}
+                className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-7 shadow-xs space-y-6"
+              >
+                <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+                  <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                    {t('छात्र ऑनलाइन आवेदन फॉर्म', 'Student Competition Registration Form')}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t(
+                      'सही जानकारी भरें। सबमिट करते ही A4 रसीद प्राप्त होगी। प्रवेश पत्र एडमिन द्वारा जारी किया जाएगा।',
+                      'Fill accurate details below. You will receive an A4 Submission Receipt instantly.'
+                    )}
+                  </p>
+                </div>
+
+                {regError && (
+                  <div className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 px-4 py-3 text-xs font-bold text-red-700 dark:text-red-300 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    {regError}
+                  </div>
+                )}
+
+                {/* Step 1: Student Personal Details */}
+                <div className="space-y-3">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8B1E1E] dark:text-amber-300">
+                    1. {t('व्यक्तिगत विवरण', 'Personal Details')}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('छात्र / छात्रा का पूरा नाम *', 'Full Name *')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. Aarav Kushwaha"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
                     </div>
                     <div>
-                      <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
-                        My Submitted Form Receipt (This Device Only)
-                      </h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Privacy Protected: केवल इसी डिवाइस से भरे गए आवेदन फॉर्म की रसीद यहाँ दिखती है। किसी अन्य छात्र का फॉर्म या रसीद यहाँ नहीं दिखती।
-                      </p>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('पिता का नाम *', "Father's Name *")}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={fatherName}
+                        onChange={(e) => setFatherName(e.target.value)}
+                        placeholder="e.g. Ramesh Kushwaha"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('माता का नाम (ऐच्छिक)', "Mother's Name (Optional)")}
+                      </label>
+                      <input
+                        type="text"
+                        value={motherName}
+                        onChange={(e) => setMotherName(e.target.value)}
+                        placeholder="e.g. Sunita Devi"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('जन्म तिथि *', 'Date of Birth *')}
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={dob}
+                        onChange={(e) => setDob(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('लिंग *', 'Gender *')}
+                      </label>
+                      <CustomSelect
+                        value={gender}
+                        onChange={(val) => setGender(val as Gender)}
+                        options={[
+                          { value: 'Male', label: 'Male / बालक' },
+                          { value: 'Female', label: 'Female / बालिका' },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('मोबाइल नंबर (10 अंक) *', '10-Digit Mobile Number *')}
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        maxLength={10}
+                        value={mobile}
+                        onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        placeholder="9876543210"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                      />
                     </div>
                   </div>
                 </div>
 
-                {deviceReceiptsLoading ? (
-                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-10 text-center">
-                    <Loader2 className="w-7 h-7 animate-spin text-[#0F2C5C] mx-auto" />
-                    <p className="text-xs text-slate-500 mt-2">Loading your device receipts...</p>
+                {/* Step 2: School & Address */}
+                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8B1E1E] dark:text-amber-300">
+                    2. {t('कक्षा, विद्यालय व पता', 'Class, School & Address')}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('कक्षा चुनें *', 'Select Class *')}
+                      </label>
+                      <CustomSelect
+                        value={className}
+                        onChange={(val) => setClassName(val)}
+                        options={eligibleClasses.map((c) => ({ value: c, label: c }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('परीक्षा माध्यम *', 'Exam Medium *')}
+                      </label>
+                      <CustomSelect
+                        value={examMode}
+                        onChange={(val) => setExamMode(val as ExamMode)}
+                        options={[
+                          { value: 'Hindi', label: 'Hindi / हिन्दी' },
+                          { value: 'English', label: 'English / अंग्रेजी' },
+                        ]}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('बोर्ड', 'Board')}
+                      </label>
+                      <CustomSelect
+                        value={board}
+                        onChange={(val) => setBoard(val)}
+                        options={BOARD_OPTIONS.map((b) => ({ value: b, label: b }))}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('विद्यालय का नाम *', 'School Name *')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={schoolName}
+                        onChange={(e) => setSchoolName(e.target.value)}
+                        placeholder="e.g. Composite Vidyalaya Deokali"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('कोचिंग (यदि हो)', 'Coaching (Optional)')}
+                      </label>
+                      <input
+                        type="text"
+                        value={coachingName}
+                        onChange={(e) => setCoachingName(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('ग्राम / मोहल्ला *', 'Village / Area *')}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={village}
+                        onChange={(e) => setVillage(e.target.value)}
+                        placeholder="e.g. Deokali"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('ब्लॉक / पोस्ट', 'Block / Post')}
+                      </label>
+                      <input
+                        type="text"
+                        value={block}
+                        onChange={(e) => setBlock(e.target.value)}
+                        placeholder="e.g. Deokali"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                        {t('जिला', 'District')}
+                      </label>
+                      <input
+                        type="text"
+                        value={district}
+                        onChange={(e) => setDistrict(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
                   </div>
-                ) : deviceReceiptsError ? (
-                  <div className="rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 p-4 text-xs font-semibold text-red-700 dark:text-red-300">
-                    {deviceReceiptsError}
-                  </div>
-                ) : deviceReceipts.length === 0 ? (
-                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-8 sm:p-10 text-center space-y-3">
-                    <FileText className="w-10 h-10 text-slate-400 mx-auto" />
-                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                      No Form Submitted From This Device Yet
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                      जब आप इसी फोन/कंप्यूटर से Samrat Ashok Club का फॉर्म सबमिट करेंगे, तब आपकी Application Form Receipt यहाँ अपने आप सुरक्षित सेव हो जाएगी।
-                    </p>
-                    {studentPortalOpen && (
-                      <button
-                        type="button"
-                        onClick={() => setStudentSubTab('form')}
-                        className="mt-2 inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        Fill Competition Form Now
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {deviceReceipts.map((rec) => (
-                      <div
-                        key={rec.id}
-                        className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs"
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <img
-                            src={rec.photoUrl}
-                            alt={rec.fullName}
-                            className="w-14 h-16 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                          />
-                          <div>
-                            <span className="font-mono-num text-xs font-extrabold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-[#0F2C5C] dark:text-blue-300">
-                              Reg. No: {rec.registrationNo}
-                            </span>
-                            <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white mt-1">
-                              {rec.fullName}
-                            </h3>
-                            <p className="text-xs text-slate-600 dark:text-slate-400">
-                              S/D of {rec.fatherName} · Class {rec.className} ({rec.examMode === 'English' ? 'English' : 'हिन्दी'})
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              Submitted: {formatDisplayDate(rec.createdAt)} · Admit Card saved at Exam Desk
-                            </p>
-                          </div>
-                        </div>
+                </div>
 
+                {/* Step 3: Photo & Optional Documents */}
+                <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#8B1E1E] dark:text-amber-300">
+                    3. {t('फोटो व दस्तावेज़ अपलोड', 'Photo & Document Uploads')}
+                  </h4>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    {/* Passport Photo */}
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-800/40">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold">
+                          {t('पासपोर्ट फोटो *', 'Passport Photo *')}
+                        </span>
+                        {photoUrl && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                      {photoUrl && (
+                        <img
+                          src={photoUrl}
+                          alt="Student Preview"
+                          className="w-20 h-24 rounded-xl object-cover border border-slate-200 mx-auto"
+                        />
+                      )}
+                      <input
+                        ref={photoCameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'photo');
+                        }}
+                      />
+                      <input
+                        ref={photoGalleryRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'photo');
+                        }}
+                      />
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={() => setDocModal({ open: true, reg: rec })}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer"
+                          disabled={uploadingField === 'photo'}
+                          onClick={() => photoCameraRef.current?.click()}
+                          className="inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
                         >
-                          <FileText className="w-3.5 h-3.5" />
-                          View / Print Form Receipt
+                          <Camera className="w-3.5 h-3.5" />
+                          Camera
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingField === 'photo'}
+                          onClick={() => photoGalleryRef.current?.click()}
+                          className="inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {uploadingField === 'photo' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <FileUp className="w-3.5 h-3.5" />
+                          )}
+                          Upload
                         </button>
                       </div>
+                    </div>
+
+                    {/* School ID Card (Optional) */}
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-800/40">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold">
+                          {t('स्कूल ID कार्ड (ऐच्छिक)', 'School ID Card (Optional)')}
+                        </span>
+                        {schoolIdCardUrl && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500">JPG / PNG / PDF (Max {maxFileMb}MB)</p>
+                      <input
+                        ref={idCardFileRef}
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'idcard');
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingField === 'idcard'}
+                        onClick={() => idCardFileRef.current?.click()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {uploadingField === 'idcard' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileUp className="w-3.5 h-3.5" />
+                        )}
+                        {schoolIdCardUrl ? 'Replace File' : 'Upload School ID'}
+                      </button>
+                    </div>
+
+                    {/* Previous Result (Optional) */}
+                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5 bg-slate-50/70 dark:bg-slate-800/40">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold">
+                          {t('पिछली मार्कशीट (ऐच्छिक)', 'Previous Marksheet (Optional)')}
+                        </span>
+                        {previousResultUrl && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500">JPG / PNG / PDF (Max {maxFileMb}MB)</p>
+                      <input
+                        ref={resultFileRef}
+                        type="file"
+                        accept="image/*,application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'result');
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingField === 'result'}
+                        onClick={() => resultFileRef.current?.click()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {uploadingField === 'result' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileUp className="w-3.5 h-3.5" />
+                        )}
+                        {previousResultUrl ? 'Replace File' : 'Upload Marksheet'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Optional Fee Payment (Only when Admin enables Fee) */}
+                {feeRequired && (
+                  <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-4 space-y-3">
+                    <h4 className="text-xs font-extrabold text-[#8B1E1E] dark:text-amber-300">
+                      Competition Entry Fee Payment — ₹{cafeSettings.competitionFeeAmount}
+                    </h4>
+                    <div className="flex flex-col sm:flex-row items-center gap-4">
+                      <div className="bg-white p-2 rounded-xl border border-amber-200">
+                        <QrCodeDisplay
+                          value={buildUpiUri(
+                            settings.upiId,
+                            settings.upiPayeeName || branding.orgName,
+                            Number(cafeSettings.competitionFeeAmount || 0),
+                            'SAC Competition Entry Fee'
+                          )}
+                          size={120}
+                        />
+                      </div>
+                      <div className="flex-1 w-full space-y-2.5">
+                        <p className="text-xs font-bold">
+                          UPI ID: <span className="font-mono-num">{settings.upiId}</span>
+                        </p>
+                        <input
+                          type="text"
+                          value={utr}
+                          onChange={(e) => setUtr(e.target.value)}
+                          placeholder="Enter 12-Digit UTR / Transaction Ref *"
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                        />
+                        <input
+                          ref={payUploadRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUpload(f, 'pay');
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => payUploadRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                        >
+                          <FileUp className="w-3.5 h-3.5" />
+                          {paymentScreenshotUrl ? 'Payment Screenshot Ready' : 'Upload Payment Screenshot *'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Guidelines & Declaration */}
+                <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-4 space-y-2.5">
+                  <p className="text-xs font-extrabold text-[#8B1E1E] dark:text-amber-300">
+                    {t('महत्वपूर्ण निर्देश (Important Guidelines)', 'Important Instructions & Terms')}
+                  </p>
+                  <ul className="list-disc pl-5 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                    {(termLines.length > 0
+                      ? termLines
+                      : [
+                          `परीक्षा दिनांक: ${formatDisplayDate(cafeSettings.competitionExamDate)} · केंद्र: ${cafeSettings.competitionExamCenter}`,
+                          'परीक्षार्थी अपने साथ विद्यालय ID Card या Form Receipt अवश्य लाएँ।',
+                          'Admit Card एडमिन पैनल द्वारा जारी व प्रिंट किया जाएगा।',
+                        ]
+                    ).map((line, i) => (
+                      <li key={i}>{line}</li>
                     ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-          </>
-        )}
-
-        {/* SECTION 2: MANAGEMENT STAFF REGISTRATION & ID CARD (UNIQUE ID & PASSWORD PROTECTED) */}
-        {section === 'staff' && !staffAccessToken && (
-          <div className="max-w-lg mx-auto py-4">
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border-2 border-amber-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm space-y-6">
-              <div className="text-center space-y-2.5">
-                <div className="w-16 h-16 rounded-2xl bg-[#8B1E1E]/10 dark:bg-amber-950/50 text-[#8B1E1E] dark:text-amber-300 flex items-center justify-center mx-auto border border-[#8B1E1E]/20">
-                  <KeyRound className="w-8 h-8" />
-                </div>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-[#8B1E1E] dark:text-amber-300 text-[11px] font-extrabold uppercase tracking-wider">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  Authorized Staff Access Only
-                </span>
-                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
-                  Staff Management System Gate
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Only authorized Samrat Ashok Club competition team members can access Staff Registration and ID Card generation. Enter the unique Staff Portal ID &amp; Password issued by Administration.
-                </p>
-              </div>
-
-              <form onSubmit={handleStaffGateUnlock} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Unique Staff Access ID *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={gateAccessId}
-                    onChange={(e) => setGateAccessId(e.target.value.toUpperCase())}
-                    placeholder="Enter Unique Staff ID"
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono-num uppercase focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Staff Portal Password *
-                  </label>
-                  <div className="relative">
+                  </ul>
+                  <label className="flex items-start gap-2.5 pt-2 cursor-pointer">
                     <input
-                      type={showGatePassword ? 'text' : 'password'}
-                      required
-                      autoComplete="current-password"
-                      value={gatePassword}
-                      onChange={(e) => setGatePassword(e.target.value)}
-                      placeholder="Enter Staff Portal Password"
-                      className="w-full pl-4 pr-11 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
+                      type="checkbox"
+                      checked={termsAccepted}
+                      onChange={(e) => setTermsAccepted(e.target.checked)}
+                      className="mt-0.5 accent-[#8B1E1E]"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowGatePassword((v) => !v)}
-                      className="p-2 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                      aria-label={showGatePassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showGatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                      {t(
+                        'मैंने सभी निर्देश एवं शर्तें पढ़ ली हैं और फॉर्म में दर्ज सभी जानकारी सत्य है। *',
+                        'I confirm that all information entered is true and I agree to the competition guidelines. *'
+                      )}
+                    </span>
+                  </label>
                 </div>
-
-                {gateError && (
-                  <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                    {gateError}
-                  </div>
-                )}
 
                 <button
                   type="submit"
-                  disabled={gateLoading}
-                  className="w-full inline-flex items-center justify-center gap-2 py-3 px-5 rounded-xl bg-[#8B1E1E] hover:bg-[#701616] text-white text-sm font-bold cursor-pointer disabled:opacity-60 shadow-sm"
+                  disabled={regLoading}
+                  className="w-full py-3.5 rounded-2xl bg-[#8B1E1E] hover:bg-[#701616] text-white font-display text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
                 >
-                  {gateLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Unlock className="w-4 h-4" />
+                  {regLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  {t('आवेदन फॉर्म जमा करें व A4 रसीद प्राप्त करें', 'Submit Application & Get A4 Receipt')}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* ======================== TAB 2: MY RECEIPT & STATUS ======================== */}
+        {section === 'receipt' && (
+          <div className="space-y-6">
+            {/* Saved on this Device */}
+            <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                    {t('इस डिवाइस से भरे गए आवेदन की रसीद', 'My Submitted Receipts (This Device)')}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {t(
+                      'केवल इसी फोन/कंप्यूटर से भरे गए फॉर्म की A4 रसीद यहाँ सुरक्षित रहती है।',
+                      'Privacy Protected: Only receipts submitted from this device appear here.'
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {deviceReceiptsLoading ? (
+                <div className="py-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Loading saved receipts...
+                </div>
+              ) : deviceReceipts.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
+                  {t('इस डिवाइस से अभी कोई फॉर्म सबमिट नहीं किया गया है। नीचे Registration ID से खोजें।', 'No form submitted on this device yet. Use Lookup below.')}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {deviceReceipts.map((r) => {
+                    const badge = verificationBadgeMeta(r.verificationStatus);
+                    return (
+                      <div
+                        key={r.id}
+                        className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 flex items-center gap-3.5 bg-slate-50/70 dark:bg-slate-800/50"
+                      >
+                        {r.photoUrl && (
+                          <img
+                            src={r.photoUrl}
+                            alt={r.fullName}
+                            className="w-14 h-16 rounded-xl object-cover border border-slate-200 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="text-sm font-extrabold truncate">{r.fullName}</p>
+                          <p className="text-xs font-mono-num text-slate-600 dark:text-slate-400">
+                            {r.registrationNo} · {r.className}
+                          </p>
+                          <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-md border ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setDocModal({ open: true, mode: 'slip', reg: r })}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0B4F28] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <FileText className="w-3 h-3" />
+                              A4 Receipt
+                            </button>
+                            <a
+                              href={buildWhatsAppUrl(
+                                sacContactMobile,
+                                `SAC Application Receipt\nReg ID: ${r.registrationNo}\nName: ${r.fullName}\nClass: ${r.className}`
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16A34A] text-white text-[11px] font-bold"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              WhatsApp
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Student Status / Correction / Admin-Released Admit Card Lookup */}
+            <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+              <div>
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  {t('आवेदन स्टेटस, सुधार व प्रमाण-पत्र खोजें', 'Check Application Status, Receipt & Certificate')}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {t(
+                    'अपनी Registration ID और मोबाइल नंबर डालें। प्रवेश पत्र केवल एडमिन द्वारा जारी किए जाने पर दिखेगा।',
+                    'Enter Registration ID & 10-digit Mobile. Admit Card printing remains Admin-controlled.'
                   )}
-                  Verify &amp; Open Staff Portal
+                </p>
+              </div>
+
+              <form onSubmit={handleStudentPortalLogin} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={portalRegId}
+                  onChange={(e) => setPortalRegId(e.target.value)}
+                  placeholder="Registration ID (e.g. SAC2026-1001)"
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                />
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={portalMobile}
+                  onChange={(e) => setPortalMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  placeholder="10-Digit Mobile Number"
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                />
+                <button
+                  type="submit"
+                  disabled={portalLoading}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#8B1E1E] hover:bg-[#701616] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {portalLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  {t('स्टेटस देखें', 'Check Status')}
                 </button>
               </form>
 
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span>Limited staff access · Verified per session</span>
-                <button
-                  type="button"
-                  onClick={() => setSection('student')}
-                  className="font-bold text-[#0F2C5C] dark:text-blue-400 hover:underline cursor-pointer"
+              {portalError && (
+                <p className="text-xs font-bold text-red-600 dark:text-red-400">{portalError}</p>
+              )}
+              {corrMsg && (
+                <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{corrMsg}</p>
+              )}
+
+              {portalStudent && (
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-4 bg-slate-50/70 dark:bg-slate-800/40">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {portalStudent.photoUrl && (
+                        <img
+                          src={portalStudent.photoUrl}
+                          alt={portalStudent.fullName}
+                          className="w-16 h-20 rounded-xl object-cover border border-slate-200"
+                        />
+                      )}
+                      <div>
+                        <h4 className="font-display text-base font-extrabold">{portalStudent.fullName}</h4>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                          S/D: {portalStudent.fatherName} · {portalStudent.className} · {portalStudent.schoolName}
+                        </p>
+                        <p className="text-xs font-mono-num font-bold text-[#0F2C5C] dark:text-blue-300">
+                          Reg ID: {portalStudent.registrationNo} · Roll No: {portalStudent.rollNumber}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`px-3 py-1 rounded-lg border text-xs font-extrabold ${verificationBadgeMeta(portalStudent.verificationStatus).cls}`}>
+                      {verificationBadgeMeta(portalStudent.verificationStatus).label}
+                    </span>
+                  </div>
+
+                  {portalStudent.verificationRemarks && (
+                    <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 text-xs text-amber-900 dark:text-amber-200">
+                      <strong>Admin Remarks:</strong> {portalStudent.verificationRemarks}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDocModal({ open: true, mode: 'slip', reg: portalStudent })}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      Download A4 Receipt
+                    </button>
+                    {portalAdmitAvailable ? (
+                      <button
+                        type="button"
+                        onClick={() => setDocModal({ open: true, mode: 'admit', reg: portalStudent })}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Ticket className="w-3.5 h-3.5" />
+                        Download Admit Card
+                      </button>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-slate-500 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+                        Admit Card will be issued / printed by Admin
+                      </span>
+                    )}
+                    {portalStudent.certificateNumber && (
+                      <button
+                        type="button"
+                        onClick={() => setCertModalReg(portalStudent)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        Certificate PDF
+                      </button>
+                    )}
+                    {portalStudent.verificationStatus === 'CORRECTION_REQUIRED' && (
+                      <button
+                        type="button"
+                        onClick={() => setCorrMode((v) => !v)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-100 text-[#8B1E1E] text-xs font-bold cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        {corrMode ? 'Cancel Correction' : 'Submit Correction'}
+                      </button>
+                    )}
+                  </div>
+
+                  {corrMode && (
+                    <form onSubmit={handleSubmitCorrection} className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200 dark:border-slate-700">
+                      <input
+                        type="text"
+                        value={corrForm.fullName}
+                        onChange={(e) => setCorrForm((p) => ({ ...p, fullName: e.target.value }))}
+                        placeholder="Student Name"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={corrForm.fatherName}
+                        onChange={(e) => setCorrForm((p) => ({ ...p, fatherName: e.target.value }))}
+                        placeholder="Father Name"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={corrForm.schoolName}
+                        onChange={(e) => setCorrForm((p) => ({ ...p, schoolName: e.target.value }))}
+                        placeholder="School Name"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={corrForm.address}
+                        onChange={(e) => setCorrForm((p) => ({ ...p, address: e.target.value }))}
+                        placeholder="Address"
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={corrSaving}
+                        className="sm:col-span-2 py-2.5 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                      >
+                        {corrSaving ? 'Submitting...' : 'Save & Resubmit for Verification'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* ======================== TAB 3: RESULTS & CLASS-WISE FILES ======================== */}
+        {section === 'results' && (
+          <div className="space-y-6">
+            {/* Class Filter Bar */}
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileSpreadsheet className="w-5 h-5 text-[#8B1E1E]" />
+                    {t('कक्षा-वार परिणाम फाइलें (PDF / Image / Excel)', 'Class-Wise Published Result Files')}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {t(
+                      'अपनी कक्षा चुनें और एडमिन द्वारा प्रकाशित परिणाम डाउनलोड करें।',
+                      'Filter by class to view or download official PDF, Image, or Excel result sheets.'
+                    )}
+                  </p>
+                </div>
+                <select
+                  value={resultClassFilter}
+                  onChange={(e) => setResultClassFilter(e.target.value)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
                 >
-                  Go to Student Form →
-                </button>
+                  <option value="ALL">All Classes</option>
+                  {eligibleClasses.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              {filteredResultFiles.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
+                  {t('इस कक्षा के लिए अभी कोई परिणाम फाइल अपलोड नहीं की गई है।', 'No class-wise result files published yet for this filter.')}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredResultFiles.map((rf) => (
+                    <div
+                      key={rf.id}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 bg-slate-50/70 dark:bg-slate-800/50 flex flex-col justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-[#8B1E1E] dark:text-amber-300 text-[11px] font-extrabold">
+                            {rf.className}
+                          </span>
+                          <span className="text-[10px] font-bold uppercase text-slate-500">
+                            {rf.fileType}
+                          </span>
+                        </div>
+                        <h4 className="font-bold text-sm text-slate-900 dark:text-white leading-snug">
+                          {rf.title}
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Published: {formatDisplayDate(rf.uploadedAt)}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={rf.fileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View
+                        </a>
+                        <a
+                          href={rf.fileUrl}
+                          download={rf.fileName || `${rf.className}_Result`}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Live Published Merit List */}
+            {summary?.resultsPublished && filteredMeritList.length > 0 && (
+              <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+                <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Trophy className="w-5 h-5 text-amber-600" />
+                  {t('आधिकारिक मेरिट लिस्ट', 'Official Merit List')}
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        <th className="p-2.5 font-extrabold">Rank</th>
+                        <th className="p-2.5 font-extrabold">Roll No</th>
+                        <th className="p-2.5 font-extrabold">Student Name</th>
+                        <th className="p-2.5 font-extrabold">Class</th>
+                        <th className="p-2.5 font-extrabold">School</th>
+                        <th className="p-2.5 font-extrabold">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredMeritList.map((m) => (
+                        <tr key={m.registrationNo} className="border-t border-slate-100 dark:border-slate-800">
+                          <td className="p-2.5 font-extrabold text-[#8B1E1E] dark:text-amber-300">
+                            #{m.classRank || m.overallRank || '-'}
+                          </td>
+                          <td className="p-2.5 font-mono-num font-bold">{m.rollNumber}</td>
+                          <td className="p-2.5 font-bold">{m.fullName}</td>
+                          <td className="p-2.5">{m.className}</td>
+                          <td className="p-2.5">{m.schoolName}</td>
+                          <td className="p-2.5 font-bold text-emerald-700 dark:text-emerald-400">
+                            {m.totalMarks ?? '—'} / {m.maxMarks} ({m.percentage ?? 0}%)
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Certificate & Registration Verifier */}
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+              <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                {t('प्रमाण-पत्र / पंजीकरण सत्यापन (Verify)', 'Verify Certificate or Registration ID')}
+              </h3>
+              <form onSubmit={handleVerifyCode} className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value)}
+                  placeholder="Enter Certificate No (SAC-CERT-...) or Reg ID"
+                  className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                />
+                <button
+                  type="submit"
+                  disabled={verifyLoading}
+                  className="px-5 py-2.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                >
+                  {verifyLoading ? 'Checking...' : 'Verify'}
+                </button>
+              </form>
+              {verifyError && <p className="text-xs font-bold text-red-600">{verifyError}</p>}
+              {verifyResult && (
+                <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 p-3.5 text-xs space-y-1">
+                  <p className="font-extrabold text-emerald-800 dark:text-emerald-300">
+                    ✓ Verified {verifyResult.kind} Record
+                  </p>
+                  <p>
+                    Name: <strong>{String(verifyResult.record.fullName || '')}</strong> · Class:{' '}
+                    <strong>{String(verifyResult.record.className || '')}</strong> · Reg ID:{' '}
+                    <strong>{String(verifyResult.record.registrationNo || '')}</strong>
+                  </p>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {section === 'staff' && staffAccessToken && (
-          <div className="max-w-4xl mx-auto space-y-5">
-            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>
-                  Staff Portal Unlocked · ID:{' '}
-                  <span className="font-mono-num">{staffAccessIdVerified}</span>
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={handleLockStaffPortal}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-red-50 hover:text-red-700 hover:border-red-300 transition-colors cursor-pointer"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                Lock Staff Portal
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStaffSubTab('form')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                    staffSubTab === 'form'
-                      ? 'bg-[#8B1E1E] text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <IdCard className="w-3.5 h-3.5" />
-                  Staff Registration &amp; ID Card
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStaffSubTab('lookup')}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                    staffSubTab === 'lookup'
-                      ? 'bg-[#8B1E1E] text-white'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  Find / Download Staff ID Card
-                </button>
-              </div>
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-400">
-                <Users className="w-3.5 h-3.5" />
-                Competition Management Team
-              </span>
-            </div>
-
-            {staffSubTab === 'form' && (
-              <>
-                {!staffPortalOpen ? (
-                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/60 p-8 sm:p-10 text-center space-y-4 shadow-xs">
-                    <div className="w-16 h-16 rounded-2xl bg-red-50 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto">
-                      <Lock className="w-8 h-8" />
-                    </div>
-                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
-                      Staff Registration Portal is Currently Closed
-                    </h2>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 max-w-lg mx-auto">
-                      {cafeSettings.competitionStaffClosedNote ||
-                        'Staff ID Card registration is currently closed by Administration. Already registered staff can still download their ID Card.'}
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setStaffSubTab('lookup')}
-                        className="px-5 py-2.5 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-                      >
-                        Find My Existing Staff ID Card
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSection('student')}
-                        className="px-5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
-                      >
-                        Go to Student Form
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {submittedStaff && (
-                      <div className="rounded-3xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-300 dark:border-emerald-800 p-5 flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                            Staff ID Card Generated &amp; Saved!
-                          </p>
-                          <p className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                            {submittedStaff.fullName} · Member / Staff ID:{' '}
-                            <span className="font-mono-num text-[#8B1E1E] dark:text-amber-300">
-                              {submittedStaff.staffId}
-                            </span>{' '}
-                            · {submittedStaff.role}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setStaffIdModal(submittedStaff)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <IdCard className="w-4 h-4" />
-                          View / Download Staff ID Card
-                        </button>
-                      </div>
-                    )}
-
-                    <form
-                      onSubmit={handleStaffSubmit}
-                      className="rounded-3xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-slate-800 p-5 sm:p-8 shadow-xs space-y-6"
-                    >
-                      <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
-                        <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
-                          सदस्य पहचान पत्र पंजीकरण (Staff / Member ID Card Form)
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                          नीचे दी गई जानकारी भरें। आपकी सदस्य ID संख्या (
-                          <span className="font-mono-num font-bold text-[#8B1E1E] dark:text-amber-300">
-                            SAC-{new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 4)}-001
-                          </span>{' '}
-                          फॉर्मेट) सबमिट करने पर स्वतः बन जाएगी।
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            सदस्य का नाम (Member Name) *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={stfName}
-                            onChange={(e) => setStfName(e.target.value)}
-                            placeholder="जैसे: दीपक सिंह / Deepak Singh"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            सदस्य ID संख्या (Auto-Generated)
-                          </label>
-                          <div className="w-full px-3.5 py-2.5 rounded-xl border border-dashed border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-sm font-mono-num font-bold text-[#8B1E1E] dark:text-amber-300">
-                            SAC-{new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 4)}-XXX (Auto on Submit)
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            ब्लड ग्रुप (Blood Group) *
-                          </label>
-                          <select
-                            required
-                            value={stfBloodGroup}
-                            onChange={(e) => setStfBloodGroup(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          >
-                            {BLOOD_GROUPS.map((bg) => (
-                              <option key={bg} value={bg}>
-                                {bg}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            पद (Designation / Role) *
-                          </label>
-                          <select
-                            value={stfRole}
-                            onChange={(e) => setStfRole(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          >
-                            {STAFF_ROLES.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {stfRole === 'अन्य (Custom)' && (
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                              अपना पद लिखें (Custom Designation) *
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={stfCustomRole}
-                              onChange={(e) => setStfCustomRole(e.target.value)}
-                              placeholder="पद लिखें (जैसे: कोषाध्यक्ष / व्यवस्थापक)"
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                            />
-                          </div>
-                        )}
-
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            पता (Address) *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={stfAddress}
-                            onChange={(e) => setStfAddress(e.target.value)}
-                            placeholder="जैसे: देवकली, गाजीपुर (उ.प्र.)"
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#8B1E1E]"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Staff Passport Photo */}
-                      <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-3 bg-slate-50/70 dark:bg-slate-800/40 max-w-md">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-extrabold text-slate-800 dark:text-white">
-                            पासपोर्ट साइज फोटो (Passport Size Photo) *
-                          </span>
-                          {stfPhotoUrl && (
-                            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                              Uploaded
-                            </span>
-                          )}
-                        </div>
-                        {stfPhotoUrl && (
-                          <img
-                            src={stfPhotoUrl}
-                            alt="Member photo preview"
-                            className="w-24 h-28 object-cover rounded-xl border-2 border-[#B91C1C] bg-white mx-auto"
-                          />
-                        )}
-                        <input
-                          ref={staffPhotoCameraRef}
-                          type="file"
-                          accept="image/*"
-                          capture="user"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'staff-photo');
-                          }}
-                        />
-                        <input
-                          ref={staffPhotoGalleryRef}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            void handleUpload(f, 'staff-photo');
-                          }}
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => staffPhotoCameraRef.current?.click()}
-                            disabled={uploadingField === 'staff-photo'}
-                            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            Camera
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => staffPhotoGalleryRef.current?.click()}
-                            disabled={uploadingField === 'staff-photo'}
-                            className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-[#8B1E1E] text-white text-xs font-semibold cursor-pointer"
-                          >
-                            {uploadingField === 'staff-photo' ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <ImagePlus className="w-3.5 h-3.5" />
-                            )}
-                            Gallery
-                          </button>
-                        </div>
-                      </div>
-
-                      {stfError && (
-                        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                          {stfError}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          ID कार्ड पर सदस्य व अध्यक्ष के हस्ताक्षर की जगह प्रिंट के बाद पेन से हस्ताक्षर हेतु रिक्त रहेगी।
-                        </p>
-                        <button
-                          type="submit"
-                          disabled={stfLoading || uploadingField !== null}
-                          className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#8B1E1E] hover:bg-[#701616] text-white text-sm font-bold cursor-pointer disabled:opacity-60 shadow-sm"
-                        >
-                          {stfLoading ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Send className="w-4 h-4" />
-                          )}
-                          Submit &amp; Generate Member ID Card
-                        </button>
-                      </div>
-                    </form>
-                  </>
-                )}
-              </>
-            )}
-
-            {staffSubTab === 'lookup' && (
-              <div className="space-y-6">
-                <div className="rounded-3xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
-                  <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
-                    Find &amp; Download Member / Staff ID Card
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    अपनी सदस्य ID संख्या (जैसे <span className="font-mono-num font-bold">SAC-2026-001</span>) या सदस्य का नाम दर्ज करें।
+        {/* ======================== TAB 4: GALLERY & CONTACT ======================== */}
+        {section === 'gallery-contact' && (
+          <div className="space-y-6">
+            {/* Contact Us Card (Part A #16 — 8090483563 default, editable from Admin) */}
+            <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                    {t('संपर्क करें (Contact Us)', 'Contact Samrat Ashok Club')}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {branding.orgName} — {branding.branchText}
                   </p>
-                  <form onSubmit={handleStaffLookup} className="mt-4 flex flex-col sm:flex-row gap-3">
-                    <input
-                      type="text"
-                      required
-                      value={stfLookupQuery}
-                      onChange={(e) => setStfLookupQuery(e.target.value)}
-                      placeholder="SAC-2026-001 or Member Name"
-                      className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
-                    />
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <a
+                    href={`tel:${sacContactMobile}`}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-extrabold font-mono-num"
+                  >
+                    <Phone className="w-4 h-4" />
+                    {sacContactMobile}
+                  </a>
+                  <a
+                    href={buildWhatsAppUrl(
+                      sacContactMobile,
+                      `Namaste ${branding.orgName}, I need assistance regarding the competition.`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-extrabold"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    WhatsApp Support
+                  </a>
+                </div>
+              </div>
+
+              {/* SAC Individual Social Media Icons (Part A #12 — hides empty links automatically) */}
+              <SectionSocialLinks
+                title={t('आधिकारिक सोशल मीडिया', 'Official SAC Social Media')}
+                links={{
+                  youtube: cafeSettings.sacSocialYoutube,
+                  twitter: cafeSettings.sacSocialTwitter,
+                  facebook: cafeSettings.sacSocialFacebook,
+                  instagram: cafeSettings.sacSocialInstagram,
+                  telegram: cafeSettings.sacSocialTelegram,
+                  whatsapp: cafeSettings.sacSocialWhatsapp,
+                }}
+              />
+            </section>
+
+            {/* Pre-Login SAC Gallery (Part A #11) */}
+            <PublicGallerySection
+              title={t('सम्राट अशोक क्लब गैलरी', 'Samrat Ashok Club Gallery')}
+              subtitle={t('प्रतियोगिता, पुरस्कार वितरण व कार्यक्रमों की झलकियाँ', 'Competition highlights, award ceremonies & club moments')}
+              items={galleryItems}
+            />
+          </div>
+        )}
+
+        {/* ======================== TAB 5: STAFF ID CARD PORTAL ======================== */}
+        {section === 'staff' && (
+          <div className="space-y-5">
+            {!staffPortalOpen ? (
+              <div className="rounded-3xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-6 text-center space-y-2">
+                <Lock className="w-8 h-8 text-[#8B1E1E] mx-auto" />
+                <h3 className="font-display text-base font-extrabold text-[#8B1E1E] dark:text-amber-300">
+                  Management Staff ID Card Portal is Closed
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Please contact Club Admin to open the Staff ID Card Portal.
+                </p>
+              </div>
+            ) : !staffAccessToken ? (
+              <form
+                onSubmit={handleStaffGateUnlock}
+                className="max-w-md mx-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-xs"
+              >
+                <div className="text-center space-y-1">
+                  <KeyRound className="w-8 h-8 text-[#8B1E1E] mx-auto" />
+                  <h3 className="font-display text-base font-extrabold">Management Staff Access</h3>
+                  <p className="text-xs text-slate-500">
+                    Enter Staff Portal Access ID &amp; Password provided by Admin.
+                  </p>
+                </div>
+                {gateError && <p className="text-xs font-bold text-red-600 text-center">{gateError}</p>}
+                <input
+                  type="text"
+                  value={gateAccessId}
+                  onChange={(e) => setGateAccessId(e.target.value)}
+                  placeholder="Staff Access ID"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num uppercase"
+                />
+                <div className="relative">
+                  <input
+                    type={showGatePassword ? 'text' : 'password'}
+                    value={gatePassword}
+                    onChange={(e) => setGatePassword(e.target.value)}
+                    placeholder="Password"
+                    className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGatePassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 cursor-pointer"
+                  >
+                    {showGatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  disabled={gateLoading}
+                  className="w-full py-2.5 rounded-xl bg-[#8B1E1E] text-white text-xs font-extrabold cursor-pointer"
+                >
+                  {gateLoading ? 'Verifying...' : 'Unlock Staff Portal'}
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
                     <button
-                      type="submit"
-                      disabled={stfLookupLoading}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#8B1E1E] hover:bg-[#701616] text-white text-xs font-bold cursor-pointer"
+                      type="button"
+                      onClick={() => setStaffSubTab('form')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        staffSubTab === 'form' ? 'bg-[#8B1E1E] text-white' : 'text-slate-600 dark:text-slate-300'
+                      }`}
                     >
-                      {stfLookupLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                      Get Member ID Card
+                      New Member ID Card
                     </button>
-                  </form>
-                  {stfLookupError && (
-                    <div className="mt-4 p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-semibold text-red-700 dark:text-red-300">
-                      {stfLookupError}
-                    </div>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => setStaffSubTab('lookup')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        staffSubTab === 'lookup' ? 'bg-[#8B1E1E] text-white' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Find My ID Card
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStaffAccessToken('');
+                      setStaffAccessIdVerified('');
+                    }}
+                    className="text-xs font-bold text-slate-500 hover:text-red-600 cursor-pointer"
+                  >
+                    Lock ({staffAccessIdVerified})
+                  </button>
                 </div>
 
-                {stfLookupResult && (
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <h3 className="font-display text-lg font-extrabold">
-                        Official Staff ID Card Ready
-                      </h3>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={downloadingStaffPng}
-                          onClick={async () => {
-                            setDownloadingStaffPng(true);
-                            try {
-                              await downloadStaffIdCardPng(stfLookupResult, cafeSettings, settings);
-                            } finally {
-                              setDownloadingStaffPng(false);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <IdCard className="w-3.5 h-3.5" />
-                          {downloadingStaffPng ? 'Saving...' : 'Download PNG'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setStaffIdModal(stfLookupResult)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-                        >
-                          <IdCard className="w-3.5 h-3.5" />
-                          Open Print View
-                        </button>
-                      </div>
-                    </div>
-                    <FitWidthCardFrame designWidth={540}>
-                      <PrintableStaffIdCard
-                        staff={stfLookupResult}
-                        cafeSettings={cafeSettings}
-                        settings={settings}
+                {staffSubTab === 'form' ? (
+                  <form
+                    onSubmit={handleStaffSubmit}
+                    className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4"
+                  >
+                    <h3 className="font-display text-base font-extrabold">Create Membership / Staff ID Card</h3>
+                    {stfError && <p className="text-xs font-bold text-red-600">{stfError}</p>}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <input
+                        type="text"
+                        required
+                        value={stfName}
+                        onChange={(e) => setStfName(e.target.value)}
+                        placeholder="Member Full Name *"
+                        className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
                       />
-                    </FitWidthCardFrame>
+                      <CustomSelect
+                        value={stfBloodGroup}
+                        onChange={(val) => setStfBloodGroup(val)}
+                        options={BLOOD_GROUPS.map((bg) => ({ value: bg, label: `Blood Group: ${bg}` }))}
+                      />
+                      <CustomSelect
+                        value={stfRole}
+                        onChange={(val) => setStfRole(val)}
+                        options={STAFF_ROLES.map((r) => ({ value: r, label: r }))}
+                      />
+                      {stfRole === 'अन्य (Custom)' && (
+                        <input
+                          type="text"
+                          value={stfCustomRole}
+                          onChange={(e) => setStfCustomRole(e.target.value)}
+                          placeholder="Custom Designation *"
+                          className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        required
+                        value={stfAddress}
+                        onChange={(e) => setStfAddress(e.target.value)}
+                        placeholder="Village / Full Address *"
+                        className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {stfPhotoUrl && (
+                        <img
+                          src={stfPhotoUrl}
+                          alt="Member"
+                          className="w-16 h-20 rounded-xl object-cover border border-slate-200"
+                        />
+                      )}
+                      <input
+                        ref={staffPhotoCameraRef}
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'staff-photo');
+                        }}
+                      />
+                      <input
+                        ref={staffPhotoGalleryRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUpload(f, 'staff-photo');
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => staffPhotoCameraRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        Camera
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => staffPhotoGalleryRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                      >
+                        {uploadingField === 'staff-photo' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileUp className="w-3.5 h-3.5" />
+                        )}
+                        Upload Photo *
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={stfLoading}
+                      className="w-full py-3 rounded-xl bg-[#8B1E1E] text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      {stfLoading ? 'Generating ID Card...' : 'Generate Official Membership ID Card'}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+                    <form onSubmit={handleStaffLookup} className="flex gap-2">
+                      <input
+                        type="text"
+                        value={stfLookupQuery}
+                        onChange={(e) => setStfLookupQuery(e.target.value)}
+                        placeholder="Enter Member ID (SAC-2026-001) or Name"
+                        className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={stfLookupLoading}
+                        className="px-4 py-2.5 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
+                      >
+                        {stfLookupLoading ? 'Searching...' : 'Find'}
+                      </button>
+                    </form>
+                    {stfLookupError && <p className="text-xs font-bold text-red-600">{stfLookupError}</p>}
+                    {stfLookupResult && (
+                      <div className="space-y-3">
+                        <FitWidthCardFrame designWidth={430}>
+                          <PrintableStaffIdCard
+                            staff={stfLookupResult}
+                            cafeSettings={cafeSettings}
+                            settings={settings}
+                          />
+                        </FitWidthCardFrame>
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setStaffIdModal(stfLookupResult)}
+                            className="px-4 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                          >
+                            View Front &amp; Back (Ashoka Stambh)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={downloadingStaffPng}
+                            onClick={async () => {
+                              setDownloadingStaffPng(true);
+                              try {
+                                await downloadStaffIdCardPdf(stfLookupResult, cafeSettings, settings, '4x6', true);
+                              } finally {
+                                setDownloadingStaffPng(false);
+                              }
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                          >
+                            Download 2-Side PDF
+                          </button>
+                          <button
+                            type="button"
+                            disabled={downloadingStaffPng}
+                            onClick={async () => {
+                              setDownloadingStaffPng(true);
+                              try {
+                                await downloadStaffIdCardPng(stfLookupResult, cafeSettings, settings);
+                              } finally {
+                                setDownloadingStaffPng(false);
+                              }
+                            }}
+                            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+                          >
+                            PNG
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -2276,14 +2329,14 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         )}
       </main>
 
-      {/* Application Form Receipt Modal Only (Admit Card stays strictly in Admin Panel) */}
+      {/* Modals */}
       <SamratDocumentModal
         isOpen={docModal.open}
-        mode="slip"
+        mode={docModal.mode}
         registration={docModal.reg}
         cafeSettings={cafeSettings}
         settings={settings}
-        onClose={() => setDocModal({ open: false, reg: null })}
+        onClose={() => setDocModal((p) => ({ ...p, open: false }))}
       />
 
       <StaffIdCardModal
@@ -2292,6 +2345,14 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         cafeSettings={cafeSettings}
         settings={settings}
         onClose={() => setStaffIdModal(null)}
+      />
+
+      <SamratCertificateModal
+        isOpen={certModalReg !== null}
+        registration={certModalReg}
+        cafeSettings={cafeSettings}
+        settings={settings}
+        onClose={() => setCertModalReg(null)}
       />
     </div>
   );

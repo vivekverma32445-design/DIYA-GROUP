@@ -8,6 +8,7 @@ import {
   Loader2,
   MessageCircle,
   Moon,
+  Phone,
   Printer,
   Send,
   Sun,
@@ -19,6 +20,12 @@ import type {
   LibrarySettings,
 } from '../types';
 import { CYBER_CAFE_LOGO_URL } from './BrandLogo';
+import { CustomSelect } from './CustomSelect';
+import {
+  PublicGallerySection,
+  SectionSocialLinks,
+  WhatsappGroupJoinCard,
+} from './GalleryAndSocial';
 
 interface CyberCafePortalProps {
   settings: LibrarySettings;
@@ -79,6 +86,8 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
   const [inqError, setInqError] = useState('');
   const [inqSuccess, setInqSuccess] = useState<CyberCafeInquiry | null>(null);
 
+  const cafePhone = cafeSettings.cafeContactMobile?.trim() || '8090483563';
+
   const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setInqError('');
@@ -137,9 +146,10 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <a
               href={
+                cafeSettings.cafeSocialWhatsapp ||
                 cafeSettings.whatsappLink ||
                 buildWhatsAppUrl(
-                  settings.primaryMobile,
+                  cafePhone,
                   `Hello ${cafeSettings.cafeName}, I need assistance with an online form or citizen service.`
                 )
               }
@@ -164,32 +174,59 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
         {/* Hero Intro Card */}
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-blue-200/80 dark:border-slate-800 p-6 sm:p-8 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="flex items-start gap-4">
-            <img
-              src={CYBER_CAFE_LOGO_URL}
-              alt={cafeSettings.cafeName}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-contain bg-white border border-blue-200 p-1 shrink-0"
-            />
-            <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-                {cafeSettings.cafeName}
-              </h1>
-              <p className="text-xs sm:text-sm font-bold text-[#1D4ED8] dark:text-blue-400 mt-0.5">
-                {cafeSettings.cafeTagline} · सभी डिजिटल एवं ऑनलाइन सेवाएं एक स्थान पर
-              </p>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-2 max-w-2xl">
-                Fast, reliable, and error-free online form filling, government certificates, printing, and citizen services near Bhaduara Petrol Pump, Ghazipur.
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-mono-num text-slate-600 dark:text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#0F2C5C] dark:text-blue-400" />
-                  {cafeSettings.cafeHours}
-                </span>
-                <span>· Desk: {settings.primaryMobile}</span>
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-blue-200/80 dark:border-slate-800 p-6 sm:p-8 shadow-xs space-y-5">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div className="flex items-start gap-4">
+              <img
+                src={CYBER_CAFE_LOGO_URL}
+                alt={cafeSettings.cafeName}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-contain bg-white border border-blue-200 p-1 shrink-0"
+              />
+              <div>
+                <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+                  {cafeSettings.cafeName}
+                </h1>
+                <p className="text-xs sm:text-sm font-bold text-[#1D4ED8] dark:text-blue-400 mt-0.5">
+                  {cafeSettings.cafeTagline} · सभी डिजिटल एवं ऑनलाइन सेवाएं एक स्थान पर
+                </p>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-2 max-w-2xl">
+                  Fast, reliable, and error-free online form filling, government certificates, printing, and citizen services near Bhaduara Petrol Pump, Ghazipur.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-3 text-xs font-mono-num text-slate-600 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-[#0F2C5C] dark:text-blue-400" />
+                    {cafeSettings.cafeHours}
+                  </span>
+                  <a
+                    href={`tel:${cafePhone.replace(/\s+/g, '')}`}
+                    className="inline-flex items-center gap-1 font-bold text-[#0F2C5C] dark:text-blue-300 hover:underline"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    Contact Us: {cafePhone}
+                  </a>
+                </div>
               </div>
             </div>
           </div>
+
+          <SectionSocialLinks
+            title="Connect With Cyber Cafe"
+            links={{
+              youtube: cafeSettings.cafeSocialYoutube,
+              twitter: cafeSettings.cafeSocialTwitter,
+              facebook: cafeSettings.cafeSocialFacebook || cafeSettings.facebookLink,
+              instagram: cafeSettings.cafeSocialInstagram || cafeSettings.instagramLink,
+              telegram: cafeSettings.cafeSocialTelegram || cafeSettings.telegramLink,
+              whatsapp: cafeSettings.cafeSocialWhatsapp,
+            }}
+          />
+
+          <WhatsappGroupJoinCard
+            title="Join Cyber Cafe WhatsApp Group"
+            subtitle="Get instant job alerts, admit card updates, scholarship dates & online form notifications."
+            url={cafeSettings.cyberCafeWhatsappGroupLink}
+            accent="blue"
+          />
         </div>
 
         {/* Services Grid */}
@@ -263,17 +300,28 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                 Service Category *
               </label>
-              <select
+              <CustomSelect
+                title="Select Service Category"
+                accent="blue"
                 value={inqCategory}
-                onChange={(e) => setInqCategory(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
-              >
-                <option>Online Govt / Exam Form</option>
-                <option>PAN / Passport / E-District Certificate</option>
-                <option>Color / B&amp;W Printing &amp; Binding</option>
-                <option>Scholarship / College Admission</option>
-                <option>Other Digital Service</option>
-              </select>
+                onChange={(val) => setInqCategory(val)}
+                options={[
+                  { value: 'Online Govt / Exam Form', label: 'Online Govt / Exam Form' },
+                  {
+                    value: 'PAN / Passport / E-District Certificate',
+                    label: 'PAN / Passport / E-District Certificate',
+                  },
+                  {
+                    value: 'Color / B&W Printing & Binding',
+                    label: 'Color / B&W Printing & Binding',
+                  },
+                  {
+                    value: 'Scholarship / College Admission',
+                    label: 'Scholarship / College Admission',
+                  },
+                  { value: 'Other Digital Service', label: 'Other Digital Service' },
+                ]}
+              />
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -307,7 +355,7 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
                 </div>
                 <a
                   href={buildWhatsAppUrl(
-                    settings.primaryMobile,
+                    cafePhone,
                     `Hello ${cafeSettings.cafeName}, I submitted an online inquiry (${inqSuccess.id}):\nName: ${inqSuccess.customerName}\nService: ${inqSuccess.serviceCategory}\nDetails: ${inqSuccess.details}`
                   )}
                   target="_blank"
@@ -332,6 +380,48 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
             </div>
           </form>
         </div>
+
+        {/* Contact Us Banner */}
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8] dark:text-blue-400">
+              Contact Us — {cafeSettings.cafeName}
+            </p>
+            <p className="font-mono-num text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+              {cafePhone}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {settings.address} · {cafeSettings.cafeEmail}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href={`tel:${cafePhone.replace(/\s+/g, '')}`}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              Call {cafePhone}
+            </a>
+            <a
+              href={buildWhatsAppUrl(cafePhone, `Hello ${cafeSettings.cafeName}, I need help.`)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#16A34A] text-white text-xs font-bold"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              WhatsApp
+            </a>
+          </div>
+        </div>
+
+        {/* Pre-Login Gallery */}
+        <PublicGallerySection
+          settings={settings}
+          cafeSettings={cafeSettings}
+          defaultCategory="cyber-cafe"
+          title="Cyber Cafe & DIYA'S GROUP Gallery"
+          subtitle="Browse Cyber Cafe, Library & Samrat Ashok Club photos."
+        />
       </main>
     </div>
   );

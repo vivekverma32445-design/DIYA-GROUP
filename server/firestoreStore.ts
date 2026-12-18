@@ -11,6 +11,7 @@ import type {
   LibrarySettings,
   PaymentRecord,
   RegistrationRequest,
+  SacAuditLog,
   SeatLock,
   Shift,
 } from '../src/types.ts';
@@ -20,6 +21,7 @@ import type {
   StaffPortalAccessConfig,
   StaffPortalSession,
   StoredPasswordRequest,
+  StoredSacRoleAccount,
   StoredUser,
 } from './dbTypes.ts';
 
@@ -171,8 +173,11 @@ function buildDesiredDocMap(state: DatabaseState): Map<string, Record<string, un
     receiptCounter: state.receiptCounter,
     competitionCounter: state.competitionCounter ?? 1001,
     competitionStaffCounter: state.competitionStaffCounter ?? 101,
+    competitionCertificateCounter: state.competitionCertificateCounter ?? 1,
     staffPortalAccess: state.staffPortalAccess ?? null,
     staffPortalSessions: (state.staffPortalSessions || []).slice(-40),
+    sacAuditLogs: (state.sacAuditLogs || []).slice(0, 200),
+    sacRoleAccounts: state.sacRoleAccounts || [],
     updatedAt: new Date().toISOString(),
   });
 
@@ -233,8 +238,11 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
     receiptCounter: number;
     competitionCounter?: number;
     competitionStaffCounter?: number;
+    competitionCertificateCounter?: number;
     staffPortalAccess?: StaffPortalAccessConfig | null;
     staffPortalSessions?: StaffPortalSession[];
+    sacAuditLogs?: SacAuditLog[];
+    sacRoleAccounts?: StoredSacRoleAccount[];
   };
 
   const [
@@ -275,8 +283,11 @@ export async function loadStateFromFirestore(): Promise<DatabaseState | null> {
     receiptCounter: Number(meta.receiptCounter || 1001),
     competitionCounter: Number(meta.competitionCounter || 1001),
     competitionStaffCounter: Number(meta.competitionStaffCounter || 101),
+    competitionCertificateCounter: Number(meta.competitionCertificateCounter || 1),
     staffPortalAccess: meta.staffPortalAccess || undefined,
     staffPortalSessions: Array.isArray(meta.staffPortalSessions) ? meta.staffPortalSessions : [],
+    sacAuditLogs: Array.isArray(meta.sacAuditLogs) ? meta.sacAuditLogs : [],
+    sacRoleAccounts: Array.isArray(meta.sacRoleAccounts) ? meta.sacRoleAccounts : [],
     users: usersSnap.docs.map((d) => d.data() as StoredUser),
     seatLocks: locksSnap.docs.map((d) => d.data() as SeatLock),
     registrationRequests: sortDescByCreatedAt(

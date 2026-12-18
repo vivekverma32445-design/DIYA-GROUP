@@ -254,20 +254,30 @@ export async function compressAndUploadImage(
   maxWidth: number = 1100,
   endpoint: '/api/upload' | '/api/public/upload' = '/api/upload'
 ): Promise<string> {
-  if (file.type === 'application/pdf') {
+  const lowerName = (file.name || '').toLowerCase();
+  const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isExcelOrCsv =
+    file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    file.type === 'application/vnd.ms-excel' ||
+    file.type === 'text/csv' ||
+    lowerName.endsWith('.xlsx') ||
+    lowerName.endsWith('.xls') ||
+    lowerName.endsWith('.csv');
+
+  if (isPdf || isExcelOrCsv) {
     if (file.size > 10 * 1024 * 1024) {
-      throw new Error('PDF file exceeds 10 MB limit.');
+      throw new Error('Document exceeds 10 MB limit.');
     }
-    const pdfDataUrl = await blobToDataUrl(file);
+    const docDataUrl = await blobToDataUrl(file);
     const uploaded = await apiRequest<{ url: string }>(endpoint, {
       method: 'POST',
-      body: JSON.stringify({ dataUrl: pdfDataUrl, prefix }),
+      body: JSON.stringify({ dataUrl: docDataUrl, prefix }),
     });
     return uploaded.url;
   }
 
   if (file.type && !file.type.startsWith('image/')) {
-    throw new Error('Please choose a valid image file (JPG, PNG, WEBP) or PDF.');
+    throw new Error('Please choose a valid image file (JPG, PNG, WEBP), PDF, or Excel/CSV.');
   }
 
   const dataUrl = await compressImageFileToDataUrl(file, prefix, maxWidth);
@@ -346,6 +356,21 @@ export function formatDisplayDate(isoDateOrTimestamp: string | null | undefined)
   }
 }
 
+export function formatFullDisplayDate(isoDateOrTimestamp: string | null | undefined): string {
+  if (!isoDateOrTimestamp) return '—';
+  try {
+    const d = isoDateOrTimestamp.length === 10 ? new Date(`${isoDateOrTimestamp}T00:00:00+05:30`) : new Date(isoDateOrTimestamp);
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return isoDateOrTimestamp;
+  }
+}
+
 export function formatDateWithWeekday(isoDate: string): string {
   try {
     const d = new Date(`${isoDate}T00:00:00+05:30`);
@@ -395,10 +420,13 @@ export function buildUpiUri(upiId: string, payeeName: string, amount: number, no
   return `upi://pay?${query}`;
 }
 
-export function calculateShiftFee(shift: { fee1Month: number; fee3Month: number | null } | undefined, duration: 1 | 2 | 3): number {
+export function calculateShiftFee(
+  shift: { fee1Month: number; fee2Month?: number | null; fee3Month: number | null } | undefined,
+  duration: 1 | 2 | 3
+): number {
   if (!shift) return 0;
   if (duration === 1) return shift.fee1Month;
-  if (duration === 2) return shift.fee1Month * 2;
+  if (duration === 2) return shift.fee2Month ?? shift.fee1Month * 2;
   return shift.fee3Month ?? shift.fee1Month * 3;
 }
 
@@ -583,28 +611,95 @@ export function formatSeatCode(seatNumber: number | null | undefined): string {
   return `S${seatNumber}`;
 }
 
-export function isGirlsPublicSeat(seatNumber: number): boolean {
+export const DEFAULT_GIRLS_SEAT_RANGES = 'S1-S12, S23-S36';
+export const DEFAULT_BOYS_SEAT_RANGES = 'S41-S80';
+export const DEFAULT_ADMIN_RESERVED_RANGES = 'S13-S22, S37-S40';
+export const DEFAULT_ADMIN_SEAT_RANGES = DEFAULT_ADMIN_RESERVED_RANGES;
+
+type SeatRangeInput =
+  | string
+  | { girlsSeatRanges?: string; boysSeatRanges?: string; adminReservedSeatRanges?: string }
+  | null
+  | undefined;
+
+export function parseSeatRangeSet(rangeStr?: string | null): Set<number> {
+  const out = new Set<number>();
+  const raw = String(rangeStr || '').trim();
+  if (!raw) return out;
+  const parts = raw.split(/[,;]+/);
+  for (const part of parts) {
+    const cleaned = part.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleaned) continue;
+    const rangeMatch = cleaned.match(/^S?(\d+)\s*[-–—]\s*S?(\d+)$/);
+    if (rangeMatch) {
+      const a = Math.max(1, Math.min(80, Number(rangeMatch[1])));
+      const b = Math.max(1, Math.min(80, Number(rangeMatch[2])));
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      for (let i = start; i <= end; i++) out.add(i);
+      continue;
+    }
+    const singleMatch = cleaned.match(/^S?(\d+)$/);
+    if (singleMatch) {
+      const n = Number(singleMatch[1]);
+      if (n >= 1 && n <= 80) out.add(n);
+    }
+  }
+  return out;
+}
+
+export function isGirlsPublicSeat(seatNumber: number, input?: SeatRangeInput): boolean {
+  const rangeStr = typeof input === 'string' ? input : input?.girlsSeatRanges;
+  if (rangeStr && rangeStr.trim()) {
+    return parseSeatRangeSet(rangeStr).has(seatNumber);
+  }
   return (seatNumber >= 1 && seatNumber <= 12) || (seatNumber >= 23 && seatNumber <= 36);
 }
 
-export function isAdminReservedSeat(seatNumber: number): boolean {
+export function isAdminReservedSeat(seatNumber: number, input?: SeatRangeInput): boolean {
+  const rangeStr = typeof input === 'string' ? input : input?.adminReservedSeatRanges;
+  if (rangeStr && rangeStr.trim()) {
+    return parseSeatRangeSet(rangeStr).has(seatNumber);
+  }
   return (seatNumber >= 13 && seatNumber <= 22) || (seatNumber >= 37 && seatNumber <= 40);
 }
 
-export function isBoysPublicSeat(seatNumber: number): boolean {
+export function isBoysPublicSeat(seatNumber: number, input?: SeatRangeInput): boolean {
+  const rangeStr = typeof input === 'string' ? input : input?.boysSeatRanges;
+  if (rangeStr && rangeStr.trim()) {
+    return parseSeatRangeSet(rangeStr).has(seatNumber);
+  }
   return seatNumber >= 41 && seatNumber <= 80;
 }
 
-export function getSeatSection(seatNumber: number): 'Girls' | 'Admin' | 'Boys' {
-  if (isGirlsPublicSeat(seatNumber)) return 'Girls';
-  if (isAdminReservedSeat(seatNumber)) return 'Admin';
+export function getSeatSection(
+  seatNumber: number,
+  ranges?: { girlsSeatRanges?: string; boysSeatRanges?: string; adminReservedSeatRanges?: string }
+): 'Girls' | 'Admin' | 'Boys' {
+  if (isAdminReservedSeat(seatNumber, ranges?.adminReservedSeatRanges)) return 'Admin';
+  if (isGirlsPublicSeat(seatNumber, ranges?.girlsSeatRanges)) return 'Girls';
+  if (isBoysPublicSeat(seatNumber, ranges?.boysSeatRanges)) return 'Boys';
   return 'Boys';
 }
 
-export function getSeatSectionLabel(seatNumber: number): string {
-  const sec = getSeatSection(seatNumber);
+export function getSeatSectionLabel(
+  seatNumber: number,
+  ranges?: { girlsSeatRanges?: string; boysSeatRanges?: string; adminReservedSeatRanges?: string }
+): string {
+  const sec = getSeatSection(seatNumber, ranges);
   if (sec === 'Girls') return 'Girls Section';
   if (sec === 'Admin') return 'Admin Reserved';
   return 'Boys Section';
+}
+
+export function formatSeatAllocationLine(ranges?: {
+  girlsSeatRanges?: string;
+  boysSeatRanges?: string;
+  adminReservedSeatRanges?: string;
+}): string {
+  const girls = (ranges?.girlsSeatRanges || DEFAULT_GIRLS_SEAT_RANGES).trim();
+  const boys = (ranges?.boysSeatRanges || DEFAULT_BOYS_SEAT_RANGES).trim();
+  const admin = (ranges?.adminReservedSeatRanges || DEFAULT_ADMIN_RESERVED_RANGES).trim();
+  return `Girls (${girls}) · Boys (${boys}) · Admin Reserved (${admin})`;
 }
 

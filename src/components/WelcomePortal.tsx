@@ -23,6 +23,8 @@ import {
 } from './BrandLogo';
 import { HelpSupportModal } from './HelpSupportModal';
 import { PWAInstallButton } from './PwaControls';
+import { PublicGallerySection, SectionSocialLinks } from './GalleryAndSocial';
+import { ZoomableImageModal } from './ZoomableImageModal';
 
 interface WelcomePortalProps {
   settings: LibrarySettings;
@@ -43,6 +45,7 @@ export const WelcomePortal: React.FC<WelcomePortalProps> = ({
   onOpenUserHub,
 }) => {
   const [helpOpen, setHelpOpen] = useState(false);
+  const [visitingCardZoom, setVisitingCardZoom] = useState(false);
 
   return (
     <div id="top-home" className="min-h-screen flex flex-col bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100">
@@ -263,6 +266,43 @@ export const WelcomePortal: React.FC<WelcomePortalProps> = ({
             </button>
           </div>
         </section>
+
+        {/* Official Visiting Card (if uploaded from Library Admin) */}
+        {settings.visitingCardUrl && (
+          <section className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="space-y-1 text-center sm:text-left">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B4F28] dark:text-emerald-400">
+                Official Visiting Card
+              </p>
+              <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                {settings.libraryName}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Tap the card to view full size or save contact details.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVisitingCardZoom(true)}
+              className="w-full sm:w-72 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#0B4F28] transition-colors cursor-pointer shrink-0"
+            >
+              <img
+                src={settings.visitingCardUrl}
+                alt="Official Visiting Card"
+                className="w-full h-36 object-contain bg-white"
+              />
+            </button>
+          </section>
+        )}
+
+        {/* Pre-Login Category-Wise Photo Gallery */}
+        <PublicGallerySection
+          settings={settings}
+          cafeSettings={cafeSettings}
+          defaultCategory="all"
+          title="DIYA'S GROUP Photo Gallery"
+          subtitle="Browse campus highlights & event photos across Library, Cyber Cafe, and Samrat Ashok Club."
+        />
       </main>
 
       {/* Compact Official Footer */}
@@ -277,8 +317,21 @@ export const WelcomePortal: React.FC<WelcomePortalProps> = ({
               {settings.address}
             </p>
             <p className="text-xs font-mono-num text-slate-600 dark:text-slate-400">
-              Primary: {settings.primaryMobile} · Alt: {settings.altMobile}
+              Library: {settings.primaryMobile} · Cafe/SAC: {cafeSettings.cafeContactMobile || '8090483563'}
             </p>
+            <div className="pt-1 flex justify-center md:justify-start">
+              <SectionSocialLinks
+                compact
+                links={{
+                  youtube: settings.socialYoutube || cafeSettings.cafeSocialYoutube,
+                  twitter: settings.socialTwitter || cafeSettings.cafeSocialTwitter,
+                  facebook: settings.socialFacebook || cafeSettings.cafeSocialFacebook || cafeSettings.facebookLink,
+                  instagram: settings.socialInstagram || cafeSettings.cafeSocialInstagram || cafeSettings.instagramLink,
+                  telegram: settings.socialTelegram || cafeSettings.cafeSocialTelegram || cafeSettings.telegramLink,
+                  whatsapp: settings.socialWhatsapp || cafeSettings.cafeSocialWhatsapp,
+                }}
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -331,6 +384,15 @@ export const WelcomePortal: React.FC<WelcomePortalProps> = ({
         settings={settings}
         onClose={() => setHelpOpen(false)}
       />
+
+      {visitingCardZoom && settings.visitingCardUrl && (
+        <ZoomableImageModal
+          isOpen={true}
+          imageUrl={settings.visitingCardUrl}
+          title={`${settings.libraryName} — Visiting Card`}
+          onClose={() => setVisitingCardZoom(false)}
+        />
+      )}
     </div>
   );
 };

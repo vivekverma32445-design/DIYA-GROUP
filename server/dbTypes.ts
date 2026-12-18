@@ -12,6 +12,8 @@ import type {
   PaymentRecord,
   PublicUser,
   RegistrationRequest,
+  SacAuditLog,
+  SacRoleAccount,
   SeatLock,
   Shift,
 } from '../src/types.ts';
@@ -45,6 +47,10 @@ export interface StaffPortalSession {
   expiresAt: string;
 }
 
+export interface StoredSacRoleAccount extends SacRoleAccount {
+  passwordHash: string;
+}
+
 export interface DatabaseState {
   settings: LibrarySettings;
   cafeSettings?: CyberCafeSettings;
@@ -61,11 +67,14 @@ export interface DatabaseState {
   receiptCounter: number;
   competitionCounter?: number;
   competitionStaffCounter?: number;
+  competitionCertificateCounter?: number;
   competitionRegistrations?: CompetitionRegistration[];
   competitionStaffRegistrations?: CompetitionStaffRegistration[];
   cafeInquiries?: CyberCafeInquiry[];
   staffPortalAccess?: StaffPortalAccessConfig;
   staffPortalSessions?: StaffPortalSession[];
+  sacAuditLogs?: SacAuditLog[];
+  sacRoleAccounts?: StoredSacRoleAccount[];
 }
 
 export type RuntimeEnv = Record<string, string | undefined>;

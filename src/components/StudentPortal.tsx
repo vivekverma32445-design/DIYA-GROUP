@@ -13,8 +13,10 @@ import {
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Headphones,
   Home,
   IdCard,
@@ -39,9 +41,12 @@ import {
 import {
   apiRequest,
   compressAndUploadImage,
+  DEFAULT_BOYS_SEAT_RANGES,
+  DEFAULT_GIRLS_SEAT_RANGES,
   formatDisplayDate,
   formatIstTime,
   formatMaskedAadhaar,
+  formatSeatAllocationLine,
   formatSeatCode,
   getDaysRemaining,
   getSeatSectionLabel,
@@ -59,6 +64,7 @@ import type {
   Announcement,
   Complaint,
   ComplaintCategory,
+  CyberCafeSettings,
   LibrarySettings,
   PasswordRequest,
   PaymentRecord,
@@ -69,6 +75,12 @@ import type {
   ShiftId,
 } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { CustomSelect } from './CustomSelect';
+import {
+  PublicGallerySection,
+  SectionSocialLinks,
+  WhatsappGroupJoinCard,
+} from './GalleryAndSocial';
 import { HelpSupportModal } from './HelpSupportModal';
 import { PWAInstallButton } from './PwaControls';
 import { QrCameraScannerModal } from './QrComponents';
@@ -91,10 +103,12 @@ interface StudentPortalProps {
   initialUser: PublicUser;
   initialSettings: LibrarySettings;
   initialShifts: Shift[];
+  cafeSettings?: CyberCafeSettings;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onLogout: () => void;
   onAuthUpdate: (token: string, user: PublicUser) => void;
+  onAnnouncementsUpdate?: (announcements: Announcement[]) => void;
 }
 
 interface DashboardPayload {
@@ -112,10 +126,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   initialUser,
   initialSettings,
   initialShifts,
+  cafeSettings,
   theme,
   onToggleTheme,
   onLogout,
   onAuthUpdate,
+  onAnnouncementsUpdate,
 }) => {
   const initialStudentNav = useMemo(() => getSavedStudentNav(), []);
   const [tab, setTab] = useState<StudentTab>(initialStudentNav.tab);
@@ -198,10 +214,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setRegistrations(data.registrations);
       setPasswordRequests(data.passwordRequests || []);
       setAnnouncements(data.announcements);
+      onAnnouncementsUpdate?.(data.announcements);
     } catch {
       // handled gracefully
     }
-  }, []);
+  }, [onAnnouncementsUpdate]);
 
   const loadSeats = useCallback(async (sId: ShiftId) => {
     setLoadingSeats(true);
@@ -267,12 +284,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return () => clearInterval(t);
   }, [hasTimedAnnouncements]);
 
-  // Active (non-expired) announcements & one-time Home pop-up tracking
+  // Active (non-expired) library announcements (app-wide sponsorships are handled globally in App.tsx)
   const activeAnnouncements = useMemo(
     () =>
-      announcements.filter(
-        (a) => !a.expiresAt || new Date(a.expiresAt).getTime() > nowTick
-      ),
+      announcements.filter((a) => {
+        if (a.kind === 'sponsorship') return false;
+        if (a.startsAt && new Date(a.startsAt).getTime() > nowTick) return false;
+        if (a.expiresAt && new Date(a.expiresAt).getTime() <= nowTick) return false;
+        return true;
+      }),
     [announcements, nowTick]
   );
 
@@ -658,7 +678,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         </p>
                         <p className="text-sm text-emerald-100 mt-1">
                           {activeShift ? `${activeShift.name} (${activeShift.startTime} – ${activeShift.endTime})` : 'Assigned Shift'} ·{' '}
-                          {user.seatNumber ? getSeatSectionLabel(user.seatNumber) : 'Library Wing'}
+                          {user.seatNumber ? getSeatSectionLabel(user.seatNumber, settings) : 'Library Wing'}
                         </p>
                       </div>
                       <div className="text-left sm:text-right">
@@ -674,9 +694,18 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       </div>
                     </div>
 
+                    {(user.dueAmount || 0) > 0 && (
+                      <div className="mt-4 px-3.5 py-2.5 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-amber-100">Pending Fee / Due Balance</span>
+                        <span className="font-mono-num font-extrabold text-amber-200">
+                          ₹{Number(user.dueAmount || 0).toLocaleString('en-IN')}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
                       <span className="text-xs text-emerald-100 font-mono-num">
-                        ID: {user.id}
+                        Login ID: {user.studentLoginId || user.id}
                       </span>
                       <button
                         type="button"
@@ -761,6 +790,68 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
 
+                {/* Gender-based Official WhatsApp Group Join Card */}
+                <WhatsappGroupJoinCard
+                  title={
+                    user.gender === 'Female'
+                      ? 'Join Library Girls WhatsApp Group'
+                      : 'Join Library Boys WhatsApp Group'
+                  }
+                  subtitle="Official student updates, shift alerts & seat announcements."
+                  url={
+                    user.gender === 'Female'
+                      ? settings.girlsWhatsappGroupLink
+                      : settings.boysWhatsappGroupLink
+                  }
+                />
+
+                {/* Official Visiting Card (if uploaded by Admin) */}
+                {settings.visitingCardUrl && (
+                  <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 shadow-xs">
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Official Library Visiting Card
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomImage({
+                            url: settings.visitingCardUrl!,
+                            title: `${settings.libraryName} — Visiting Card`,
+                            downloadFilename: 'Diyas-Library-Visiting-Card.jpg',
+                          })
+                        }
+                        className="text-xs font-bold text-[#0B4F28] dark:text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        View Full
+                      </button>
+                    </div>
+                    <img
+                      src={settings.visitingCardUrl}
+                      alt="Official Library Visiting Card"
+                      onClick={() =>
+                        setZoomImage({
+                          url: settings.visitingCardUrl!,
+                          title: `${settings.libraryName} — Visiting Card`,
+                          downloadFilename: 'Diyas-Library-Visiting-Card.jpg',
+                        })
+                      }
+                      className="w-full rounded-2xl border border-slate-200 dark:border-slate-700 object-contain max-h-60 bg-slate-50 dark:bg-slate-950 cursor-zoom-in"
+                    />
+                  </div>
+                )}
+
+                {/* Library Social Links */}
+                <SectionSocialLinks
+                  links={{
+                    youtube: settings.socialYoutube,
+                    twitter: settings.socialTwitter,
+                    facebook: settings.socialFacebook,
+                    instagram: settings.socialInstagram,
+                    telegram: settings.socialTelegram,
+                    whatsapp: settings.socialWhatsapp,
+                  }}
+                />
               </div>
 
               {/* Right Column (5 cols): Wi-Fi, Quick Actions, Announcements */}
@@ -894,9 +985,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           {activeAnnouncements[0].category}
                         </span>
                         <span className="text-[11px] text-slate-500">
-                          {activeAnnouncements[0].expiresAt
-                            ? `Valid till ${formatDisplayDate(activeAnnouncements[0].expiresAt)} · ${formatIstTime(activeAnnouncements[0].expiresAt)}`
-                            : formatDisplayDate(activeAnnouncements[0].createdAt)}
+                          Posted {formatDisplayDate(activeAnnouncements[0].createdAt)}
                         </span>
                       </div>
                       <p className="text-sm font-bold text-slate-900 dark:text-white mt-1">
@@ -905,6 +994,34 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
                         {activeAnnouncements[0].message}
                       </p>
+                      {activeAnnouncements[0].attachmentUrl && (
+                        <div className="mt-2.5 pt-2.5 border-t border-[#DCE8DF] dark:border-slate-700 space-y-2">
+                          {activeAnnouncements[0].attachmentType === 'image' && (
+                            <img
+                              src={activeAnnouncements[0].attachmentUrl}
+                              alt={activeAnnouncements[0].attachmentName || 'Notice attachment'}
+                              onClick={() =>
+                                setZoomImage({
+                                  url: activeAnnouncements[0].attachmentUrl!,
+                                  title: activeAnnouncements[0].title,
+                                })
+                              }
+                              className="w-full max-h-44 object-cover rounded-xl border border-slate-200 dark:border-slate-700 cursor-zoom-in"
+                            />
+                          )}
+                          <a
+                            href={activeAnnouncements[0].attachmentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            download={activeAnnouncements[0].attachmentName || undefined}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B4F28] text-white text-xs font-bold hover:bg-[#135D33]"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            {activeAnnouncements[0].attachmentName || 'Open / Download Attachment'}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 text-xs text-slate-500">
@@ -915,6 +1032,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </div>
               </div>
             </div>
+
+            <PublicGallerySection
+              libraryGallery={settings.libraryGallery}
+              cafeGallery={cafeSettings?.cafeGallery}
+              sacGallery={cafeSettings?.sacGallery}
+              defaultCategory="library"
+              title="Library & Campus Gallery"
+            />
           </div>
         )}
 
@@ -927,7 +1052,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   Live Seat Availability (80 Seats)
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Girls: S1–S12, S23–S36 · Admin Desk: S13–S22, S37–S40 · Boys: S41–S80 · Full Shift syncs Shift 1 &amp; Shift 2
+                  {formatSeatAllocationLine(settings)} · Full Shift syncs Shift 1 &amp; Shift 2
                 </p>
               </div>
               {user.membershipStatus !== 'ACTIVE' && (
@@ -942,9 +1067,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               )}
             </div>
 
-            {/* 5 Shift Selector Cards */}
+            {/* Shift Selector Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {shifts.map((s) => {
+              {shifts.filter((s) => s.enabled !== false).map((s) => {
                 const active = s.id === seatShiftId;
                 return (
                   <button
@@ -979,7 +1104,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             {loadingSeats ? (
               <div className="py-12 text-center text-sm text-slate-500">Loading 80-seat map...</div>
             ) : (
-              <SeatGrid seats={seats} />
+              <SeatGrid seats={seats} settings={settings} />
             )}
           </div>
         )}
@@ -1147,7 +1272,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <div>
                         <p className="text-xs text-slate-500">Gender & Section</p>
                         <p className="font-bold mt-0.5">
-                          {user.gender} ({user.gender === 'Male' ? 'Boys: S41–S80' : 'Girls: S1–S12, S23–S36'})
+                          {user.gender} (
+                          {user.gender === 'Male'
+                            ? `Boys: ${settings.boysSeatRanges || DEFAULT_BOYS_SEAT_RANGES}`
+                            : `Girls: ${settings.girlsSeatRanges || DEFAULT_GIRLS_SEAT_RANGES}`}
+                          )
                         </p>
                       </div>
                       <div>
@@ -1216,8 +1345,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     <h2 className="font-display text-lg font-extrabold">Membership Details</h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
                       <div>
-                        <p className="text-xs text-slate-500">Student ID</p>
-                        <p className="font-mono-num font-bold mt-0.5">{user.id}</p>
+                        <p className="text-xs text-slate-500">Student Login ID</p>
+                        <p className="font-mono-num font-bold mt-0.5">
+                          {user.studentLoginId || user.id}
+                        </p>
                       </div>
                       <div>
                         <p className="text-xs text-slate-500">Status</p>
@@ -1249,6 +1380,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           {formatDisplayDate(user.membershipExpiryDate)}
                         </p>
                       </div>
+                      {(user.dueAmount || 0) > 0 && (
+                        <div className="sm:col-span-2 p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center justify-between text-xs font-bold text-red-700 dark:text-red-300">
+                          <span>Pending / Due Fee Balance</span>
+                          <span className="font-mono-num">
+                            ₹{Number(user.dueAmount || 0).toLocaleString('en-IN')}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1263,6 +1402,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                         Tap any card to view full-screen with zoom, or download high-quality copies to your device.
                       </p>
+                    </div>
+
+                    {/* Live Seat Allocation & Amenities Summary */}
+                    <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3 shadow-xs">
+                      <h3 className="font-display text-sm font-extrabold text-[#0B4F28] dark:text-emerald-400 uppercase tracking-wide">
+                        Current Seat Allocation &amp; Rules
+                      </h3>
+                      <p className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100">
+                        {formatSeatAllocationLine(settings)}
+                      </p>
+                      {settings.libraryTerms && (
+                        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                          <p className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                            Library Terms &amp; Conditions
+                          </p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">
+                            {settings.libraryTerms}
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     {[
@@ -1389,19 +1548,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
                           Category
                         </label>
-                        <select
+                        <CustomSelect
+                          title="Select Complaint Category"
                           value={cmpCategory}
-                          onChange={(e) => setCmpCategory(e.target.value as ComplaintCategory)}
-                          className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                        >
-                          {['Wi-Fi', 'AC / Cooling', 'Cleanliness', 'Seating', 'Washroom', 'Electricity', 'Other'].map(
-                            (c) => (
-                              <option key={c} value={c}>
-                                {c}
-                              </option>
-                            )
-                          )}
-                        </select>
+                          onChange={(val) => setCmpCategory(val as ComplaintCategory)}
+                          options={[
+                            'Wi-Fi',
+                            'AC / Cooling',
+                            'Cleanliness',
+                            'Seating',
+                            'Washroom',
+                            'Electricity',
+                            'Other',
+                          ].map((c) => ({ value: c, label: c }))}
+                        />
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
@@ -1547,15 +1707,41 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                               {a.category}
                             </span>
                             <span className="text-slate-400">
-                              {a.expiresAt
-                                ? `Valid till ${formatDisplayDate(a.expiresAt)} · ${formatIstTime(a.expiresAt)}`
-                                : formatDisplayDate(a.createdAt)}
+                              Posted {formatDisplayDate(a.createdAt)}
                             </span>
                           </div>
                           <h4 className="font-bold text-sm mt-1">{a.title}</h4>
                           <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
                             {a.message}
                           </p>
+                          {a.attachmentUrl && (
+                            <div className="mt-2.5 pt-2.5 border-t border-[#DCE8DF] dark:border-slate-700 space-y-2">
+                              {a.attachmentType === 'image' && (
+                                <img
+                                  src={a.attachmentUrl}
+                                  alt={a.attachmentName || a.title}
+                                  onClick={() =>
+                                    setZoomImage({
+                                      url: a.attachmentUrl!,
+                                      title: a.title,
+                                    })
+                                  }
+                                  className="w-full max-h-52 object-cover rounded-xl border border-slate-200 dark:border-slate-700 cursor-zoom-in"
+                                />
+                              )}
+                              <a
+                                href={a.attachmentUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                download={a.attachmentName || undefined}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B4F28] text-white text-xs font-bold hover:bg-[#135D33]"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                {a.attachmentName || 'Open / Download Attachment'}
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          )}
                         </div>
                       ))
                     )}
@@ -2058,13 +2244,30 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
                   {popupAnnouncement.message}
                 </p>
+                {popupAnnouncement.attachmentUrl && (
+                  <div className="space-y-2">
+                    {popupAnnouncement.attachmentType === 'image' && (
+                      <img
+                        src={popupAnnouncement.attachmentUrl}
+                        alt={popupAnnouncement.attachmentName || popupAnnouncement.title}
+                        className="w-full max-h-52 object-cover rounded-xl border border-slate-200 dark:border-slate-700"
+                      />
+                    )}
+                    <a
+                      href={popupAnnouncement.attachmentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      download={popupAnnouncement.attachmentName || undefined}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold hover:underline"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      {popupAnnouncement.attachmentName || 'Open / Download Attachment'}
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                )}
                 <div className="pt-2 border-t border-[#DCE8DF] dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                   <span>Posted {formatDisplayDate(popupAnnouncement.createdAt)}</span>
-                  {popupAnnouncement.expiresAt && (
-                    <span className="font-semibold text-amber-700 dark:text-amber-300">
-                      Valid till {formatDisplayDate(popupAnnouncement.expiresAt)} · {formatIstTime(popupAnnouncement.expiresAt)}
-                    </span>
-                  )}
                 </div>
                 <button
                   type="button"

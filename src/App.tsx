@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AdminAuthScreen, StudentAuthScreen } from './components/AuthPortals';
 import { AdminConsole } from './components/AdminConsole';
@@ -9,6 +9,7 @@ import { CyberCafeSamratAdminConsole } from './components/CyberCafeSamratAdminCo
 import { OfflineIndicator } from './components/PwaControls';
 import { SamratAshokClubPortal } from './components/SamratAshokClubPortal';
 import { SplashScreen } from './components/SplashScreen';
+import { SponsorshipPopupModal } from './components/SponsorshipPopupModal';
 import { StudentPortal } from './components/StudentPortal';
 import { UserHubPortal } from './components/UserHubPortal';
 import { WelcomePortal } from './components/WelcomePortal';
@@ -35,11 +36,14 @@ import {
   useBackStep,
 } from './lib/backNavigation';
 import type {
+  Announcement,
   CyberCafeSettings,
   LibrarySettings,
   PublicUser,
   Shift,
 } from './types';
+
+const MUTED_SPONSORS_KEY = 'vdl_muted_sponsors_v1';
 
 type AppView = PersistedAppView;
 
@@ -123,6 +127,7 @@ function getInitialBootState() {
       initialSettings: snapshot.settings || FALLBACK_SETTINGS,
       initialCafeSettings: snapshot.cafeSettings || FALLBACK_CAFE_SETTINGS,
       initialShifts: snapshot.shifts || [],
+      initialAnnouncements: snapshot.announcements || [],
     };
   }
 
@@ -135,6 +140,7 @@ function getInitialBootState() {
       initialSettings: snapshot.settings || FALLBACK_SETTINGS,
       initialCafeSettings: snapshot.cafeSettings || FALLBACK_CAFE_SETTINGS,
       initialShifts: snapshot.shifts || [],
+      initialAnnouncements: snapshot.announcements || [],
     };
   }
 
@@ -146,6 +152,7 @@ function getInitialBootState() {
     initialSettings: snapshot?.settings || FALLBACK_SETTINGS,
     initialCafeSettings: snapshot?.cafeSettings || FALLBACK_CAFE_SETTINGS,
     initialShifts: snapshot?.shifts || [],
+    initialAnnouncements: snapshot?.announcements || [],
   };
 }
 
@@ -162,8 +169,8 @@ export default function App() {
     return initial;
   });
 
-  const [booting, setBooting] = useState(() => !initialBoot.hasWarmCache && !initialBoot.openedBefore);
-  const [splashHold, setSplashHold] = useState(() => !initialBoot.openedBefore && !initialBoot.hasWarmCache);
+  const [booting, setBooting] = useState(() => !initialBoot.hasWarmCache);
+  const [splashHold, setSplashHold] = useState(true);
   const [bootError, setBootError] = useState('');
   const [view, setView] = useState<AppView>(initialBoot.initialView);
   const [user, setUser] = useState<PublicUser | null>(initialBoot.initialUser);
@@ -172,6 +179,20 @@ export default function App() {
     initialBoot.initialCafeSettings
   );
   const [shifts, setShifts] = useState<Shift[]>(initialBoot.initialShifts);
+  const [announcements, setAnnouncements] = useState<Announcement[]>(
+    initialBoot.initialAnnouncements
+  );
+  const [mutedSponsorIds, setMutedSponsorIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(MUTED_SPONSORS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [sessionClosedSponsorIds, setSessionClosedSponsorIds] = useState<string[]>([]);
+  const [sponsorNowTick, setSponsorNowTick] = useState(() => Date.now());
   const [showExitToast, setShowExitToast] = useState(false);
 
   // Always reset scroll position synchronously before paint whenever switching views
@@ -209,7 +230,7 @@ export default function App() {
     'app-admin-auth'
   );
 
-  // One-time initial launch splash hold
+  // Smooth logo launch animation on every fresh app open (Web & installed PWA)
   useEffect(() => {
     if (!splashHold) {
       markAppOpened();
@@ -218,21 +239,49 @@ export default function App() {
     const timer = window.setTimeout(() => {
       markAppOpened();
       setSplashHold(false);
-    }, 1250);
+    }, 1300);
     return () => window.clearTimeout(timer);
   }, [splashHold]);
 
-  // Persist boot snapshot whenever view, user, settings, cafeSettings, or shifts update
+  // Persist boot snapshot whenever view, user, settings, cafeSettings, shifts, or announcements update
   useEffect(() => {
     if (booting) return;
     saveBootSnapshot({
       settings,
       cafeSettings,
       shifts,
+      announcements,
       user,
       view,
     });
-  }, [booting, settings, cafeSettings, shifts, user, view]);
+  }, [booting, settings, cafeSettings, shifts, announcements, user, view]);
+
+  // Tick every 10s whenever any sponsorship campaign exists so scheduled start/end times trigger automatically
+  const hasSponsorshipItems = announcements.some((a) => a.kind === 'sponsorship');
+  useEffect(() => {
+    if (!hasSponsorshipItems) return;
+    setSponsorNowTick(Date.now());
+    const timer = window.setInterval(() => setSponsorNowTick(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, [hasSponsorshipItems]);
+
+  const handleCloseSponsorshipOnce = useCallback((id: string) => {
+    setSessionClosedSponsorIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
+
+  const handleMuteSponsorshipForever = useCallback((id: string) => {
+    setSessionClosedSponsorIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setMutedSponsorIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id].slice(-200);
+      try {
+        localStorage.setItem(MUTED_SPONSORS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+  }, []);
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -248,10 +297,12 @@ export default function App() {
         settings: LibrarySettings;
         cafeSettings?: CyberCafeSettings;
         shifts: Shift[];
+        announcements?: Announcement[];
       }>('/api/public/config');
       setSettings(cfg.settings);
       if (cfg.cafeSettings) setCafeSettings(cfg.cafeSettings);
       setShifts(cfg.shifts);
+      if (Array.isArray(cfg.announcements)) setAnnouncements(cfg.announcements);
     } catch {
       // Ignore transient refresh errors
     }
@@ -263,11 +314,12 @@ export default function App() {
         setBootError('');
       }
       try {
-        // Always refresh public config (cafeSettings + public library config)
+        // Always refresh public config (cafeSettings + public library config + global sponsorships)
         const publicPromise = apiRequest<{
           settings: LibrarySettings;
           cafeSettings?: CyberCafeSettings;
           shifts: Shift[];
+          announcements?: Announcement[];
         }>('/api/public/config').catch(() => null);
 
         const token = getStoredToken();
@@ -285,6 +337,7 @@ export default function App() {
             setSettings(me.settings);
             setShifts(me.shifts);
             if (pub?.cafeSettings) setCafeSettings(pub.cafeSettings);
+            if (Array.isArray(pub?.announcements)) setAnnouncements(pub.announcements);
             setView((prev) => {
               if (!initialBoot.hasWarmCache) {
                 return me.user.role === 'admin' ? resolveAdminAppView(me.user) : 'student-app';
@@ -328,10 +381,12 @@ export default function App() {
           settings: LibrarySettings;
           cafeSettings?: CyberCafeSettings;
           shifts: Shift[];
+          announcements?: Announcement[];
         }>('/api/public/config');
         setSettings(cfg.settings);
         if (cfg.cafeSettings) setCafeSettings(cfg.cafeSettings);
         setShifts(cfg.shifts);
+        if (Array.isArray(cfg.announcements)) setAnnouncements(cfg.announcements);
 
         setView((prev) =>
           prev === 'student-auth' ||
@@ -436,12 +491,49 @@ export default function App() {
     setView('samrat-club');
   }, []);
 
-  const showSplash = !initialBoot.openedBefore && (booting || splashHold);
+  const showSplash = booting || splashHold;
 
   const isLibraryAdminLoggedIn =
     user?.role === 'admin' && (user.adminPanel || 'library') === 'library';
   const isCafeSacAdminLoggedIn =
     user?.role === 'admin' && user.adminPanel === 'cyber-sac';
+
+  const isAdminPanelView =
+    view === 'admin-app' ||
+    view === 'admin-cafe-app' ||
+    view === 'admin-hub' ||
+    view === 'admin-auth' ||
+    view === 'admin-cafe-auth';
+
+  const activeSponsorshipPopup = useMemo(() => {
+    if (booting || showSplash || Boolean(bootError) || isAdminPanelView) return null;
+    return (
+      announcements.find((a) => {
+        if (a.kind !== 'sponsorship') return false;
+        if (mutedSponsorIds.includes(a.id) || sessionClosedSponsorIds.includes(a.id)) {
+          return false;
+        }
+        if (a.startsAt) {
+          const startMs = Date.parse(a.startsAt);
+          if (Number.isFinite(startMs) && startMs > sponsorNowTick) return false;
+        }
+        if (a.expiresAt) {
+          const endMs = Date.parse(a.expiresAt);
+          if (Number.isFinite(endMs) && endMs <= sponsorNowTick) return false;
+        }
+        return true;
+      }) || null
+    );
+  }, [
+    booting,
+    showSplash,
+    bootError,
+    isAdminPanelView,
+    announcements,
+    mutedSponsorIds,
+    sessionClosedSponsorIds,
+    sponsorNowTick,
+  ]);
 
   let content: React.ReactNode = null;
 
@@ -473,10 +565,12 @@ export default function App() {
         initialUser={user}
         initialSettings={settings}
         initialShifts={shifts}
+        cafeSettings={cafeSettings}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onLogout={handleLogout}
         onAuthUpdate={handleAuthUpdate}
+        onAnnouncementsUpdate={setAnnouncements}
       />
     );
   } else if (view === 'admin-app' && isLibraryAdminLoggedIn) {
@@ -487,7 +581,10 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onLogout={handleLogout}
-        onSwitchToWelcome={() => setView('welcome')}
+        onSwitchToWelcome={() => {
+          setView('welcome');
+          void refreshPublicConfig();
+        }}
       />
     );
   } else if (view === 'admin-cafe-app' && isCafeSacAdminLoggedIn && user) {
@@ -559,6 +656,7 @@ export default function App() {
     content = (
       <StudentAuthScreen
         settings={settings}
+        cafeSettings={cafeSettings}
         shifts={shifts}
         onBack={() => setView('user-hub')}
         onLoginSuccess={handleLoginSuccess}
@@ -610,6 +708,11 @@ export default function App() {
         libraryName={settings.libraryName}
       />
       {!booting && <>{content}</>}
+      <SponsorshipPopupModal
+        item={activeSponsorshipPopup}
+        onCloseOnce={handleCloseSponsorshipOnce}
+        onDontShowAgain={handleMuteSponsorshipForever}
+      />
       <OfflineIndicator />
       <AnimatePresence>
         {showExitToast && (

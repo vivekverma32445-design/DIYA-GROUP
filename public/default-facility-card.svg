@@ -79,7 +79,7 @@
       <rect width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
       <circle cx="28" cy="27" r="10" fill="#0B4F28"/>
       <path d="M23 27 L27 31 L34 23" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <text x="52" y="33">Boys (01-40) &amp; Girls (41-80)</text>
+      <text x="52" y="33" font-size="14.5">Girls (S1-12, S23-36) &amp; Boys (S41-80)</text>
 
       <rect y="68" width="368" height="54" rx="12" fill="#F2F8F4" stroke="#DCECE1" stroke-width="1.5"/>
       <circle cx="28" cy="95" r="10" fill="#0B4F28"/>

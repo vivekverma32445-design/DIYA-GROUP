@@ -6,6 +6,7 @@
     --font-display: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     --font-body: 'Manrope', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     --font-num: 'Manrope', 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    --font-aparajita: 'Aparajita', 'Noto Serif Devanagari', 'Noto Sans Devanagari', Georgia, serif;
   }
 
   html,
@@ -24,6 +25,11 @@
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
+  }
+
+  .font-aparajita {
+    font-family: var(--font-aparajita);
+    letter-spacing: 0;
   }
 
   .font-mono-num {

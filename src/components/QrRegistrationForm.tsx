@@ -27,6 +27,8 @@ import {
   buildUpiUri,
   calculateShiftFee,
   compressAndUploadImage,
+  DEFAULT_BOYS_SEAT_RANGES,
+  DEFAULT_GIRLS_SEAT_RANGES,
   evaluatePasswordStrength,
   formatAadhaarNumberInput,
   formatDisplayDate,
@@ -40,6 +42,7 @@ import {
 } from '../lib/appState';
 import { useBackStep } from '../lib/backNavigation';
 import type { Gender, LibrarySettings, PublicUser, SeatView, Shift, ShiftId } from '../types';
+import { WhatsappGroupJoinCard } from './GalleryAndSocial';
 import { SeatGrid } from './SeatGrid';
 
 interface QrRegistrationFormProps {
@@ -128,7 +131,11 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
     'qr-reg-submitted-screen'
   );
 
-  const activeShift = shifts.find((s) => s.id === shiftId) || shifts[0];
+  const enabledShifts = shifts.filter((s) => s.enabled !== false);
+  const availableShifts = enabledShifts.length > 0 ? enabledShifts : shifts;
+  const activeShift = availableShifts.find((s) => s.id === shiftId) || availableShifts[0];
+  const boysRangeLabel = settings.boysSeatRanges || DEFAULT_BOYS_SEAT_RANGES;
+  const girlsRangeLabel = settings.girlsSeatRanges || DEFAULT_GIRLS_SEAT_RANGES;
 
   const fee1Mo = calculateShiftFee(activeShift, 1);
   const fee2Mo = calculateShiftFee(activeShift, 2);
@@ -317,8 +324,8 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
       failValidation('Please select Male or Female gender.');
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      failValidation('Please enter a valid Email / Gmail address.');
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      failValidation('Please enter a valid Email / Gmail address (or leave it blank).');
       return;
     }
     if (!/^\d{10}$/.test(cleanMobile)) {
@@ -333,30 +340,14 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
       failValidation('New portal password must meet all Required Password Standards.');
       return;
     }
-    if (cleanAddress.length < 4) {
-      failValidation('Please enter your complete residential address.');
-      return;
-    }
-    if (!aadhaarFrontUrl) {
-      failValidation('Aadhaar Card Front Side photo is mandatory — please upload or capture it before submitting.');
-      return;
-    }
-    if (!aadhaarBackUrl) {
-      failValidation('Aadhaar Card Back Side photo is mandatory — please upload or capture it before submitting.');
-      return;
-    }
-    if (aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
-      failValidation('Please enter your valid 12-digit Aadhaar (or 16-digit VID) number.');
-      return;
-    }
-    if (!photoUrl) {
-      failValidation('Student Live / Profile photo is mandatory — please take a photo or upload it.');
+    if (aadhaarDigits && aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
+      failValidation('If entered, Aadhaar number must be 12 digits (or 16-digit VID).');
       return;
     }
     if (!selectedSeat) {
       failValidation(
         `Please select an available green seat in the ${
-          gender === 'Male' ? 'Boys (S41–S80)' : 'Girls (S1–S12, S23–S36)'
+          gender === 'Male' ? `Boys (${boysRangeLabel})` : `Girls (${girlsRangeLabel})`
         } section.`
       );
       return;
@@ -479,10 +470,27 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
             </div>
           </div>
 
+          {/* Gender-based WhatsApp Group Join Card after Apply/Admission */}
+          <div className="mt-4 text-left">
+            <WhatsappGroupJoinCard
+              title={
+                gender === 'Male'
+                  ? 'Join Library Boys WhatsApp Group'
+                  : 'Join Library Girls WhatsApp Group'
+              }
+              subtitle="Get daily library updates, seat notices, and timings directly on WhatsApp."
+              url={
+                gender === 'Male'
+                  ? settings.boysWhatsappGroupLink
+                  : settings.girlsWhatsappGroupLink
+              }
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => onSuccess(submittedResult.token, submittedResult.user)}
-            className="mt-6 w-full py-3.5 px-5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-bold text-sm transition-colors cursor-pointer"
+            className="mt-5 w-full py-3.5 px-5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-bold text-sm transition-colors cursor-pointer"
           >
             Go to Home Dashboard
           </button>
@@ -574,7 +582,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                           : 'bg-[#F7FAF8] dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {g === 'Male' ? 'Male (S41–S80)' : 'Female (S1–S12, S23–S36)'}
+                      {g === 'Male' ? `Male (${boysRangeLabel})` : `Female (${girlsRangeLabel})`}
                     </button>
                   ))}
                 </div>
@@ -582,11 +590,10 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Email / Gmail *
+                  Email / Gmail (Optional)
                 </label>
                 <input
                   type="email"
-                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="student@gmail.com"
@@ -642,13 +649,12 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Full Residential Address *
+                  Residential Address (Optional)
                 </label>
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    required
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Village / Mohalla, Post, District, Pin Code"
@@ -691,15 +697,9 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               {/* Both Sides Aadhaar Card Upload */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Aadhaar Front Side */}
-                <div
-                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
-                    validationAttempted && !aadhaarFrontUrl
-                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
-                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
-                  }`}
-                >
+                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Card — Front Side *
+                    Aadhaar Card — Front Side (Optional)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Upload clear front photo showing your name &amp; photo
@@ -739,15 +739,9 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 </div>
 
                 {/* Aadhaar Back Side */}
-                <div
-                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
-                    validationAttempted && !aadhaarBackUrl
-                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
-                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
-                  }`}
-                >
+                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Card — Back Side *
+                    Aadhaar Card — Back Side (Optional)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Upload clear back photo showing address &amp; QR
@@ -792,7 +786,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 {/* Aadhaar Number Input */}
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
                   <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Number *
+                    Aadhaar Number (Optional)
                   </label>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2.5">
                     Auto-formatted every 4 digits (e.g. 3456 5777 5667)
@@ -800,7 +794,6 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                   <input
                     type="text"
                     inputMode="numeric"
-                    required
                     maxLength={19}
                     value={aadhaarNumber}
                     onChange={(e) => setAadhaarNumber(formatAadhaarNumberInput(e.target.value))}
@@ -813,15 +806,9 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 </div>
 
                 {/* Student Photo Upload */}
-                <div
-                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
-                    validationAttempted && !photoUrl
-                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
-                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
-                  }`}
-                >
+                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Student Live / Profile Photo *
+                    Student Live / Profile Photo (Optional)
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Take a selfie or upload recent passport-size photo
@@ -870,7 +857,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {shifts.map((shift) => {
+              {availableShifts.map((shift) => {
                 const selected = shift.id === shiftId;
                 return (
                   <button
@@ -965,7 +952,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               <div>
                 <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
                   3. Select Your Preferred Seat (
-                  {gender === 'Male' ? 'Boys: S41–S80' : 'Girls: S1–S12 & S23–S36'})
+                  {gender === 'Male' ? `Boys: ${boysRangeLabel}` : `Girls: ${girlsRangeLabel}`})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Only available green seats in your gender section are shown and selectable.
@@ -987,6 +974,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 onSelectSeat={(seat) => setSelectedSeat(seat.seatNumber)}
                 restrictToGender={gender}
                 registrationMode
+                settings={settings}
               />
             )}
           </div>
@@ -1080,11 +1068,19 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] font-extrabold tracking-widest uppercase text-[#5F259F] dark:text-purple-300">
-                    Fixed Amount Dynamic QR · ₹{feeAmount.toLocaleString('en-IN')}
+                    {settings.paymentQrUrl
+                      ? `Official Payment QR · Pay ₹${feeAmount.toLocaleString('en-IN')}`
+                      : `Fixed Amount Dynamic QR · ₹${feeAmount.toLocaleString('en-IN')}`}
                   </p>
 
                   <div className="bg-white rounded-2xl p-3 inline-flex flex-col items-center justify-center border border-slate-200">
-                    {dynamicQrDataUrl ? (
+                    {settings.paymentQrUrl ? (
+                      <img
+                        src={settings.paymentQrUrl}
+                        alt={`Official Payment QR for ₹${feeAmount}`}
+                        className="w-52 h-52 object-contain rounded-lg"
+                      />
+                    ) : dynamicQrDataUrl ? (
                       <img
                         src={dynamicQrDataUrl}
                         alt={`UPI QR for ₹${feeAmount}`}
@@ -1216,6 +1212,17 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               )}
             </AnimatePresence>
           </div>
+
+          {settings.libraryTerms && settings.libraryTerms.trim() && (
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 shadow-xs space-y-2">
+              <h3 className="font-display text-sm font-extrabold text-[#0B4F28] dark:text-emerald-400">
+                Library Terms &amp; Conditions
+              </h3>
+              <div className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                {settings.libraryTerms}
+              </div>
+            </div>
+          )}
 
           {error && (
             <div

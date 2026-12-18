@@ -203,7 +203,7 @@ export function normalizePlanDuration(val: unknown): 1 | 2 | 3 {
 
 export function calculateShiftFee(shift: Shift, duration: 1 | 2 | 3): number {
   if (duration === 1) return shift.fee1Month;
-  if (duration === 2) return shift.fee1Month * 2;
+  if (duration === 2) return shift.fee2Month ?? shift.fee1Month * 2;
   return shift.fee3Month ?? shift.fee1Month * 3;
 }
 
@@ -211,33 +211,73 @@ export function formatSeatCode(seatNumber: number): string {
   return `S${seatNumber}`;
 }
 
-export function isGirlsPublicSeat(seatNumber: number): boolean {
+export function parseSeatRangeSet(rangeStr?: string | null): Set<number> {
+  const out = new Set<number>();
+  const raw = String(rangeStr || '').trim();
+  if (!raw) return out;
+  const parts = raw.split(/[,;]+/);
+  for (const part of parts) {
+    const cleaned = part.trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleaned) continue;
+    const rangeMatch = cleaned.match(/^S?(\d+)\s*[-–—]\s*S?(\d+)$/);
+    if (rangeMatch) {
+      const a = Math.max(1, Math.min(80, Number(rangeMatch[1])));
+      const b = Math.max(1, Math.min(80, Number(rangeMatch[2])));
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      for (let i = start; i <= end; i++) out.add(i);
+      continue;
+    }
+    const singleMatch = cleaned.match(/^S?(\d+)$/);
+    if (singleMatch) {
+      const n = Number(singleMatch[1]);
+      if (n >= 1 && n <= 80) out.add(n);
+    }
+  }
+  return out;
+}
+
+export function isGirlsPublicSeat(seatNumber: number, settings?: LibrarySettings): boolean {
+  if (settings?.girlsSeatRanges && settings.girlsSeatRanges.trim()) {
+    return parseSeatRangeSet(settings.girlsSeatRanges).has(seatNumber);
+  }
   return (seatNumber >= 1 && seatNumber <= 12) || (seatNumber >= 23 && seatNumber <= 36);
 }
 
-export function isAdminReservedSeat(seatNumber: number): boolean {
+export function isAdminReservedSeat(seatNumber: number, settings?: LibrarySettings): boolean {
+  if (settings?.adminReservedSeatRanges && settings.adminReservedSeatRanges.trim()) {
+    return parseSeatRangeSet(settings.adminReservedSeatRanges).has(seatNumber);
+  }
   return (seatNumber >= 13 && seatNumber <= 22) || (seatNumber >= 37 && seatNumber <= 40);
 }
 
-export function isBoysPublicSeat(seatNumber: number): boolean {
+export function isBoysPublicSeat(seatNumber: number, settings?: LibrarySettings): boolean {
+  if (settings?.boysSeatRanges && settings.boysSeatRanges.trim()) {
+    return parseSeatRangeSet(settings.boysSeatRanges).has(seatNumber);
+  }
   return seatNumber >= 41 && seatNumber <= 80;
 }
 
-export function getSeatSection(seatNumber: number): 'Girls' | 'Admin' | 'Boys' {
-  if (isGirlsPublicSeat(seatNumber)) return 'Girls';
-  if (isAdminReservedSeat(seatNumber)) return 'Admin';
+export function getSeatSection(
+  seatNumber: number,
+  settings?: LibrarySettings
+): 'Girls' | 'Admin' | 'Boys' {
+  if (isAdminReservedSeat(seatNumber, settings)) return 'Admin';
+  if (isGirlsPublicSeat(seatNumber, settings)) return 'Girls';
+  if (isBoysPublicSeat(seatNumber, settings)) return 'Boys';
   return 'Boys';
 }
 
 export function isSeatAllowedForGender(
   seatNumber: number,
   gender: Gender,
-  allowAdminReserved: boolean
+  allowAdminReserved: boolean,
+  settings?: LibrarySettings
 ): boolean {
   if (seatNumber < 1 || seatNumber > 80 || !Number.isInteger(seatNumber)) return false;
-  if (isAdminReservedSeat(seatNumber)) return allowAdminReserved;
-  if (gender === 'Female') return isGirlsPublicSeat(seatNumber);
-  return isBoysPublicSeat(seatNumber);
+  if (isAdminReservedSeat(seatNumber, settings)) return allowAdminReserved;
+  if (gender === 'Female') return isGirlsPublicSeat(seatNumber, settings);
+  return isBoysPublicSeat(seatNumber, settings);
 }
 
 export function defaultSettings(): LibrarySettings {
@@ -256,6 +296,29 @@ export function defaultSettings(): LibrarySettings {
     registrationQrPayload: 'VISION-LIB-BHW-REGISTER',
     customLogoUrl: null,
     facilityCardUrl: null,
+    visitingCardUrl: null,
+    girlsSeatRanges: 'S1-S12, S23-S36',
+    boysSeatRanges: 'S41-S80',
+    adminReservedSeatRanges: 'S13-S22, S37-S40',
+    libraryTerms: [
+      'Maintain complete silence and discipline inside the study hall at all times.',
+      'Seat allotment is valid only for the registered shift and fee duration.',
+      'Monthly fee must be renewed on or before the expiry date to retain the allotted seat.',
+      'Carry your registered mobile / library ID for verification when requested by desk staff.',
+      'Keep cabins clean; food items and phone calls are strictly prohibited inside the silent study zone.',
+      'Fee once paid is non-refundable and non-transferable.',
+    ].join('\n'),
+    watermarkLogoUrl: null,
+    watermarkOpacity: 0.14,
+    boysWhatsappGroupLink: '',
+    girlsWhatsappGroupLink: '',
+    socialYoutube: '',
+    socialTwitter: '',
+    socialFacebook: '',
+    socialInstagram: '',
+    socialTelegram: '',
+    socialWhatsapp: '',
+    libraryGallery: [],
   };
 }
 
@@ -264,18 +327,50 @@ export function defaultCyberCafeSettings(): CyberCafeSettings {
     cafeName: "Diya's Cyber Cafe",
     cafeTagline: 'Your Digital Service Partner',
     cafeEmail: 'contact@diyasgroup.in',
+    cafeContactMobile: '8090483563',
+    sacContactMobile: '8090483563',
     cafeHours: '08:00 AM – 08:00 PM (All Days)',
     libraryHoursDisplay: '04:00 AM – 10:00 PM (24/7 Desk Support)',
     googleMapUrl: 'https://maps.google.com/?q=Bhaduara+Ghazipur+Uttar+Pradesh',
-    whatsappLink: 'https://wa.me/919161417198',
+    whatsappLink: 'https://wa.me/918090483563',
     facebookLink: '',
     instagramLink: '',
     telegramLink: '',
+    cyberCafeWhatsappGroupLink: '',
+    cafeSocialYoutube: '',
+    cafeSocialTwitter: '',
+    cafeSocialFacebook: '',
+    cafeSocialInstagram: '',
+    cafeSocialTelegram: '',
+    cafeSocialWhatsapp: '',
+    cafeGallery: [],
+    sacSocialYoutube: '',
+    sacSocialTwitter: '',
+    sacSocialFacebook: '',
+    sacSocialInstagram: '',
+    sacSocialTelegram: '',
+    sacSocialWhatsapp: '',
+    sacOrgName: 'सम्राट अशोक क्लब',
+    sacBranchText: 'शाखा अशोक विहार देवकली',
+    sacCustomLogoUrl: null,
+    sacWatermarkOpacity: 0.14,
+    sacShowSubtitle: false,
+    sacSubtitleText: '',
+    sacEntryFeeLabel: 'पूर्णतया निःशुल्क (Free Entry)',
+    sacShowEntryFeeBadge: true,
+    sacFooterCafeName: "DIYA'S CYBER CAFE",
+    sacFooterContact: '8090483563',
+    sacFooterLogoUrl: null,
+    sacAshokaStambhUrl: null,
+    sacActiveCompetitionId: 'COMP-GK-2026',
+    sacCertificateSignatoryLeft: 'संयोजक / सचिव',
+    sacCertificateSignatoryRight: 'अध्यक्ष, सम्राट अशोक क्लब',
+    sacSealText: 'सम्राट अशोक क्लब · देवकली',
     competitionHeading: 'SAC DEOKALI',
     competitionYear: '2026',
-    competitionTitle: 'विषय ज्ञान एवं सामान्य ज्ञान प्रतियोगिता देवकली',
+    competitionTitle: 'SUBJECTIVE KNOWLEDGE AND GENERAL KNOWLEDGE COMPETITION',
     competitionBannerSub: 'शाखा अशोक विहार देवकली',
-    competitionSubjects: 'GK / GS · Science · Mathematics',
+    competitionSubjects: '',
     competitionExamDate: '2026-10-20',
     competitionReportingTime: '07:00 AM – 08:30 AM',
     competitionExamTiming: '10:00 AM – 11:00 AM',
@@ -319,6 +414,103 @@ export function defaultCyberCafeSettings(): CyberCafeSettings {
     competitionFeeEnabled: false,
     competitionFeeAmount: 0,
     competitionResetEpoch: '1',
+    sacEligibleClasses: ['3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+    sacAllowBothCompetitions: true,
+    sacMaxFileSizeMb: 2,
+    sacExamDurationMinutes: 60,
+    sacTotalMarks: 100,
+    sacExamPattern: 'OMR Objective MCQ · +1 Mark Correct · -1/5 Negative Marking (Class 6–12)',
+    sacPassPercentage: 33,
+    sacResultsPublished: false,
+    sacTieBreakRule: 'OLDER_DOB_FIRST',
+    sacDuplicateCheckMode: 'STRICT',
+    sacHelplineNumbers: '9278043563, 9278143563, 9278243563, 7460071563',
+    sacCompetitions: [
+      {
+        id: 'COMP-GK-2026',
+        name: 'सामान्य ज्ञान प्रतियोगिता (General Knowledge)',
+        type: 'GK',
+        session: '2026-27',
+        eligibleClasses: ['3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+        examPattern: 'OMR Objective MCQ (100 Questions)',
+        totalMarks: 100,
+        durationMinutes: 60,
+        examDate: '2026-10-20',
+        examTime: '10:00 AM – 11:00 AM',
+        reportingTime: '07:00 AM – 08:30 AM',
+        openingDate: '2026-09-15',
+        closingDate: '2026-10-15',
+        registrationOpen: true,
+        instructions: 'OMR Sheet पर काला या नीला बॉल पेन उपयोग करें।',
+        active: true,
+      },
+      {
+        id: 'COMP-SUB-2026',
+        name: 'विषय ज्ञान प्रतियोगिता (Subject Knowledge)',
+        type: 'SUBJECT',
+        session: '2026-27',
+        eligibleClasses: ['6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+        examPattern: 'Class-wise Subject Knowledge MCQ (100 Marks)',
+        totalMarks: 100,
+        durationMinutes: 60,
+        examDate: '2026-10-20',
+        examTime: '10:00 AM – 11:00 AM',
+        reportingTime: '07:00 AM – 08:30 AM',
+        openingDate: '2026-09-15',
+        closingDate: '2026-10-15',
+        registrationOpen: true,
+        instructions: 'निर्धारित कक्षा के पाठ्यक्रम के अनुसार प्रश्न पूछे जाएंगे।',
+        active: true,
+      },
+    ],
+    sacSubjects: [
+      {
+        id: 'SUB-GK',
+        name: 'General Knowledge & Current Affairs',
+        code: 'GK',
+        competitionType: 'GK',
+        classes: ['3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+        maxMarks: 40,
+        syllabus: 'Indian History, Samrat Ashok Heritage, Geography, Civics, Current Affairs',
+        examPattern: '40 MCQs × 1 Mark',
+        active: true,
+      },
+      {
+        id: 'SUB-SCI',
+        name: 'General Science',
+        code: 'SCI',
+        competitionType: 'BOTH',
+        classes: ['3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+        maxMarks: 30,
+        syllabus: 'NCERT Class-level Physics, Chemistry & Biology fundamentals',
+        examPattern: '30 MCQs × 1 Mark',
+        active: true,
+      },
+      {
+        id: 'SUB-MATH',
+        name: 'Mathematics & Reasoning',
+        code: 'MATH',
+        competitionType: 'BOTH',
+        classes: ['3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th', '12th'],
+        maxMarks: 30,
+        syllabus: 'Arithmetic, Algebra, Geometry & Logical Reasoning',
+        examPattern: '30 MCQs × 1 Mark',
+        active: true,
+      },
+    ],
+    sacExamCentres: [
+      {
+        id: 'CTR-01',
+        code: 'SAC-C01',
+        name: 'COMPOSITE VIDYALAYA DEOKALI',
+        address: 'Deokali, Bhaduara, Ghazipur (UP)',
+        capacity: 500,
+        active: true,
+      },
+    ],
+    sacGallery: [],
+    sacPastRecords: [],
+    sacClassResultFiles: [],
   };
 }
 
@@ -583,11 +775,14 @@ export async function createSeedDatabase(env: RuntimeEnv = {}): Promise<Database
     receiptCounter: 1003,
     competitionCounter: 1001,
     competitionStaffCounter: 101,
+    competitionCertificateCounter: 1,
     competitionRegistrations: [],
     competitionStaffRegistrations: [],
     cafeInquiries: [],
     staffPortalAccess: staffAccess,
     staffPortalSessions: [],
+    sacAuditLogs: [],
+    sacRoleAccounts: [],
   };
 }
 
@@ -628,6 +823,13 @@ export async function applyDbMigrations(
     if (parsed.settings.libraryName === 'The Vision Digital Library') {
       parsed.settings.libraryName = "Diya's Digital Library";
       migrated = true;
+    }
+    const defLib = defaultSettings();
+    for (const key of Object.keys(defLib) as Array<keyof LibrarySettings>) {
+      if (parsed.settings[key] === undefined) {
+        (parsed.settings as unknown as Record<string, unknown>)[key] = defLib[key];
+        migrated = true;
+      }
     }
     const seedAadhaarMap: Record<string, string> = {
       'VDL-2026-1001': '345657775667',
@@ -746,6 +948,18 @@ export async function applyDbMigrations(
     parsed.staffPortalSessions = [];
     migrated = true;
   }
+  if (!Array.isArray(parsed.sacAuditLogs)) {
+    parsed.sacAuditLogs = [];
+    migrated = true;
+  }
+  if (!Array.isArray(parsed.sacRoleAccounts)) {
+    parsed.sacRoleAccounts = [];
+    migrated = true;
+  }
+  if (typeof parsed.competitionCertificateCounter !== 'number' || parsed.competitionCertificateCounter < 1) {
+    parsed.competitionCertificateCounter = 1;
+    migrated = true;
+  }
   for (const u of parsed.users || []) {
     if (u.role === 'admin' && !u.adminPanel) {
       u.adminPanel = u.id === 'ADMIN-CAFE-01' ? 'cyber-sac' : 'library';
@@ -766,7 +980,7 @@ export function refreshExpiredMemberships(db: DatabaseState): boolean {
   const expiredStudentIds = new Set<string>();
 
   for (const user of db.users) {
-    if (user.role !== 'student') continue;
+    if (user.role !== 'student' || user.deletedAt) continue;
     if (
       user.membershipStatus === 'ACTIVE' &&
       user.membershipExpiryDate &&
@@ -815,6 +1029,7 @@ export function computeSeatMap(db: DatabaseState, shiftId: ShiftId, includePii: 
   const occupyingStudents = db.users.filter(
     (u) =>
       u.role === 'student' &&
+      !u.deletedAt &&
       u.seatNumber != null &&
       u.shiftId != null &&
       (u.membershipStatus === 'ACTIVE' || u.membershipStatus === 'EXPIRED') &&
@@ -832,7 +1047,7 @@ export function computeSeatMap(db: DatabaseState, shiftId: ShiftId, includePii: 
 
   const seats: SeatView[] = [];
   for (let n = 1; n <= 80; n++) {
-    const section: 'Girls' | 'Admin' | 'Boys' = getSeatSection(n);
+    const section: 'Girls' | 'Admin' | 'Boys' = getSeatSection(n, db.settings);
     const directOccupant = occupyingStudents.find((u) => u.seatNumber === n && u.shiftId === shiftId);
     const overlapOccupant = occupyingStudents.find((u) => u.seatNumber === n);
     const occupant = directOccupant || overlapOccupant;
@@ -857,11 +1072,12 @@ export function computeSeatMap(db: DatabaseState, shiftId: ShiftId, includePii: 
           : {}),
       });
     } else if (lock) {
+      const lockStatus = lock.lockType === 'RESERVED' ? 'RESERVED' : 'LOCKED';
       seats.push({
         seatNumber: n,
         section,
-        status: 'LOCKED',
-        lockReason: lock.reason || 'Maintenance / Reserved',
+        status: lockStatus,
+        lockReason: lock.reason || (lockStatus === 'RESERVED' ? 'Reserved by Admin' : 'Locked by Admin'),
       });
     } else {
       seats.push({
@@ -889,12 +1105,14 @@ export function isSeatAvailableForBooking(
     (l) => l.locked && l.seatNumber === seatNumber && relevantShifts.includes(l.shiftId)
   );
   if (lock) {
-    return { available: false, reason: `Seat ${formatSeatCode(seatNumber)} is locked for maintenance.` };
+    const label = lock.lockType === 'RESERVED' ? 'reserved by Admin' : 'locked by Admin';
+    return { available: false, reason: `Seat ${formatSeatCode(seatNumber)} is ${label}.` };
   }
 
   const occupant = db.users.find(
     (u) =>
       u.role === 'student' &&
+      !u.deletedAt &&
       u.id !== excludeStudentId &&
       u.seatNumber === seatNumber &&
       u.shiftId != null &&
@@ -1000,8 +1218,11 @@ export function buildDesiredDocMap(
     receiptCounter: state.receiptCounter,
     competitionCounter: state.competitionCounter ?? 1001,
     competitionStaffCounter: state.competitionStaffCounter ?? 101,
+    competitionCertificateCounter: state.competitionCertificateCounter ?? 1,
     staffPortalAccess: state.staffPortalAccess ?? null,
     staffPortalSessions: (state.staffPortalSessions || []).slice(-40),
+    sacAuditLogs: (state.sacAuditLogs || []).slice(0, 200),
+    sacRoleAccounts: state.sacRoleAccounts || [],
     updatedAt: updatedAtIso,
   });
 
@@ -1045,3 +1266,87 @@ export function buildDesiredDocMap(
 
   return map;
 }
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(str: string): number {
+  return utf8Encoder.encode(str).byteLength;
+}
+
+function estimateFirestoreValueBytes(
+  val: unknown,
+  fieldPath: string,
+  docNameBytes: number,
+  indexTracker: { bytes: number }
+): number {
+  if (val === null || val === undefined) return 1;
+  if (typeof val === 'boolean') {
+    indexTracker.bytes += 2 * (docNameBytes + utf8ByteLength(fieldPath) + 1 + 1 + 32);
+    return 1;
+  }
+  if (typeof val === 'number') {
+    indexTracker.bytes += 2 * (docNameBytes + utf8ByteLength(fieldPath) + 1 + 8 + 32);
+    return 8;
+  }
+  if (typeof val === 'string') {
+    const strBytes = utf8ByteLength(val) + 1;
+    // Firestore single-field index truncates/skips strings > 1500 bytes
+    if (strBytes <= 1500) {
+      indexTracker.bytes += 2 * (docNameBytes + utf8ByteLength(fieldPath) + 1 + strBytes + 32);
+    }
+    return strBytes;
+  }
+  if (Array.isArray(val)) {
+    let sum = 0;
+    for (let i = 0; i < val.length; i++) {
+      sum += estimateFirestoreValueBytes(val[i], fieldPath, docNameBytes, indexTracker);
+    }
+    return sum;
+  }
+  if (typeof val === 'object') {
+    let sum = 0;
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      const nextPath = fieldPath ? `${fieldPath}.${k}` : k;
+      sum += utf8ByteLength(k) + 1 + estimateFirestoreValueBytes(v, nextPath, docNameBytes, indexTracker);
+    }
+    return sum;
+  }
+  return 0;
+}
+
+export function calculateFirestoreStorageUsage(state: DatabaseState): {
+  totalBytes: number;
+  rawDataBytes: number;
+  indexBytes: number;
+  docCount: number;
+  quotaBytes: number;
+} {
+  const docMap = buildDesiredDocMap(state);
+  let rawDataBytes = 0;
+  const indexTracker = { bytes: 0 };
+
+  for (const [key, data] of docMap.entries()) {
+    const [col, docId] = key.split('/');
+    // Official Firestore document name size: sum(utf8(segment) + 1) + 16
+    const docNameBytes = utf8ByteLength(col || '') + 1 + utf8ByteLength(docId || '') + 1 + 16;
+    let docBytes = docNameBytes + 32; // +32 bytes per-document overhead
+    for (const [fieldName, fieldVal] of Object.entries(data)) {
+      if (fieldVal === undefined) continue;
+      docBytes +=
+        utf8ByteLength(fieldName) +
+        1 +
+        estimateFirestoreValueBytes(fieldVal, fieldName, docNameBytes, indexTracker);
+    }
+    rawDataBytes += docBytes;
+  }
+
+  return {
+    totalBytes: rawDataBytes + indexTracker.bytes,
+    rawDataBytes,
+    indexBytes: indexTracker.bytes,
+    docCount: docMap.size,
+    quotaBytes: 1024 * 1024 * 1024, // 1 GiB Firebase Firestore Spark free tier
+  };
+}
+

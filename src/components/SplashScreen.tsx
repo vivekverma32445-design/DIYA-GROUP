@@ -52,29 +52,29 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
             />
 
             <motion.div
-              initial={{ opacity: 0.3, scale: 0.72, y: 16, rotate: -3 }}
-              animate={{ opacity: 1, scale: 1, y: 0, rotate: 0 }}
+              initial={{ opacity: 0, scale: 0.78, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{
                 type: 'spring',
-                stiffness: 260,
-                damping: 18,
+                stiffness: 240,
+                damping: 20,
                 mass: 0.85,
               }}
-              className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-[2rem] bg-white p-2 shadow-2xl shadow-[#0F2C5C]/20 border-2 border-blue-100 overflow-hidden flex items-center justify-center"
+              className="relative w-40 h-40 sm:w-48 sm:h-48 rounded-[2.25rem] bg-white p-4 sm:p-5 shadow-2xl shadow-[#0F2C5C]/18 border border-blue-100/90 overflow-hidden flex items-center justify-center"
             >
               <motion.img
                 src={logoSrc}
                 alt="DIYA'S GROUP"
-                initial={{ opacity: 0.7, scale: 0.92 }}
+                initial={{ opacity: 0.75, scale: 0.92 }}
                 animate={{ opacity: 1, scale: 1 }}
-                transition={{ duration: 0.35 }}
-                className="w-full h-full object-contain rounded-2xl"
+                transition={{ duration: 0.4, ease: 'easeOut' }}
+                className="w-full h-full object-contain"
               />
 
               <motion.div
                 initial={{ x: '-140%' }}
                 animate={{ x: '220%' }}
-                transition={{ duration: 0.95, delay: 0.15, ease: 'easeInOut' }}
+                transition={{ duration: 0.95, delay: 0.18, ease: 'easeInOut' }}
                 className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent -skew-x-12 pointer-events-none"
               />
             </motion.div>

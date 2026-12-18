@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Lock, Search, ShieldCheck } from 'lucide-react';
+import { BookmarkCheck, Lock, Search, ShieldCheck } from 'lucide-react';
 import {
+  DEFAULT_ADMIN_SEAT_RANGES,
+  DEFAULT_BOYS_SEAT_RANGES,
+  DEFAULT_GIRLS_SEAT_RANGES,
   formatSeatCode,
   isAdminReservedSeat,
   isBoysPublicSeat,
   isGirlsPublicSeat,
 } from '../lib/api';
-import type { Gender, SeatView } from '../types';
+import type { Gender, LibrarySettings, SeatView } from '../types';
 
 interface SeatGridProps {
   seats: SeatView[];
@@ -15,6 +18,7 @@ interface SeatGridProps {
   restrictToGender?: Gender | null;
   registrationMode?: boolean;
   isAdmin?: boolean;
+  settings?: LibrarySettings;
 }
 
 export const SeatGrid: React.FC<SeatGridProps> = ({
@@ -24,12 +28,19 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   restrictToGender,
   registrationMode = false,
   isAdmin = false,
+  settings,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<'ALL' | 'GIRLS' | 'ADMIN' | 'BOYS'>(
     restrictToGender === 'Male' ? 'BOYS' : restrictToGender === 'Female' ? 'GIRLS' : 'ALL'
   );
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'BOOKED' | 'LOCKED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<
+    'ALL' | 'OPEN' | 'BOOKED' | 'LOCKED' | 'RESERVED'
+  >('ALL');
   const [search, setSearch] = useState('');
+
+  const girlsLabel = settings?.girlsSeatRanges || DEFAULT_GIRLS_SEAT_RANGES;
+  const boysLabel = settings?.boysSeatRanges || DEFAULT_BOYS_SEAT_RANGES;
+  const adminLabel = settings?.adminReservedSeatRanges || DEFAULT_ADMIN_SEAT_RANGES;
 
   useEffect(() => {
     if (registrationMode) {
@@ -40,24 +51,26 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   // In QR registration mode, ONLY expose the seats permitted for the selected gender
   const scopedSeats = useMemo(() => {
     if (registrationMode && restrictToGender === 'Female') {
-      return seats.filter((s) => isGirlsPublicSeat(s.seatNumber));
+      return seats.filter((s) => isGirlsPublicSeat(s.seatNumber, settings));
     }
     if (registrationMode && restrictToGender === 'Male') {
-      return seats.filter((s) => isBoysPublicSeat(s.seatNumber));
+      return seats.filter((s) => isBoysPublicSeat(s.seatNumber, settings));
     }
     return seats;
-  }, [seats, registrationMode, restrictToGender]);
+  }, [seats, registrationMode, restrictToGender, settings]);
 
   const counts = useMemo(() => {
     let open = 0;
     let booked = 0;
     let locked = 0;
+    let reserved = 0;
     for (const s of scopedSeats) {
       if (s.status === 'OPEN') open++;
       else if (s.status === 'BOOKED') booked++;
+      else if (s.status === 'RESERVED') reserved++;
       else locked++;
     }
-    return { total: scopedSeats.length, open, booked, locked };
+    return { total: scopedSeats.length, open, booked, locked, reserved };
   }, [scopedSeats]);
 
   const filterSeat = (s: SeatView) => {
@@ -77,24 +90,33 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   };
 
   const girlsSeats = useMemo(
-    () => scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber)).filter(filterSeat),
-    [scopedSeats, statusFilter, search, isAdmin]
+    () =>
+      scopedSeats
+        .filter((s) => isGirlsPublicSeat(s.seatNumber, settings))
+        .filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin, settings]
   );
   const adminSeats = useMemo(
-    () => scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber)).filter(filterSeat),
-    [scopedSeats, statusFilter, search, isAdmin]
+    () =>
+      scopedSeats
+        .filter((s) => isAdminReservedSeat(s.seatNumber, settings))
+        .filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin, settings]
   );
   const boysSeats = useMemo(
-    () => scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber)).filter(filterSeat),
-    [scopedSeats, statusFilter, search, isAdmin]
+    () =>
+      scopedSeats
+        .filter((s) => isBoysPublicSeat(s.seatNumber, settings))
+        .filter(filterSeat),
+    [scopedSeats, statusFilter, search, isAdmin, settings]
   );
 
   const renderSeatButton = (seat: SeatView) => {
     const isSelected = selectedSeat === seat.seatNumber;
-    const isAdminZone = isAdminReservedSeat(seat.seatNumber);
+    const isAdminZone = isAdminReservedSeat(seat.seatNumber, settings);
     const genderBlocked =
-      (restrictToGender === 'Male' && !isBoysPublicSeat(seat.seatNumber)) ||
-      (restrictToGender === 'Female' && !isGirlsPublicSeat(seat.seatNumber)) ||
+      (restrictToGender === 'Male' && !isBoysPublicSeat(seat.seatNumber, settings)) ||
+      (restrictToGender === 'Female' && !isGirlsPublicSeat(seat.seatNumber, settings)) ||
       (!isAdmin && isAdminZone);
 
     const canClick =
@@ -114,6 +136,10 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
         ? 'bg-[#DC2626] border-[#DC2626] text-white hover:bg-[#B91C1C]'
         : 'bg-[#FEF2F2] dark:bg-red-950/40 border-[#FCA5A5] dark:border-red-900 text-[#B91C1C] dark:text-red-300 opacity-90';
       subLabel = isAdmin && seat.occupantName ? seat.occupantName.split(' ')[0] : 'BOOKED';
+    } else if (seat.status === 'RESERVED') {
+      cardClasses =
+        'bg-purple-50 dark:bg-purple-950/40 border-purple-300 dark:border-purple-700 text-purple-800 dark:text-purple-200 hover:bg-purple-100/80';
+      subLabel = 'RESERVED';
     } else if (seat.status === 'LOCKED' || genderBlocked) {
       cardClasses =
         isAdminZone && !isAdmin
@@ -147,8 +173,10 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
             ? seat.occupantName
               ? `${seatCode} — ${seat.occupantName}`
               : `${seatCode} — Booked`
+            : seat.status === 'RESERVED'
+            ? seat.lockReason || `${seatCode} — Reserved by Admin`
             : seat.status === 'LOCKED'
-            ? seat.lockReason || 'Locked for maintenance'
+            ? seat.lockReason || 'Locked by Admin'
             : isAdminZone && !isAdmin
             ? `${seatCode} — Reserved for offline Admin allotment`
             : genderBlocked
@@ -161,6 +189,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
         </span>
         <span className="mt-1.5 text-[10px] font-semibold tracking-wide truncate max-w-full px-1 flex items-center gap-0.5">
           {seat.status === 'LOCKED' && <Lock className="w-2.5 h-2.5 shrink-0" />}
+          {seat.status === 'RESERVED' && <BookmarkCheck className="w-2.5 h-2.5 shrink-0" />}
           {isAdminZone && seat.status === 'OPEN' && (
             <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
           )}
@@ -173,7 +202,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   return (
     <div className="space-y-4">
       {/* Summary Strip */}
-      <div className="grid grid-cols-4 gap-2 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5">
         <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 text-center">
           <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total</p>
           <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white mt-0.5">
@@ -192,7 +221,13 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
             {counts.booked}
           </p>
         </div>
-        <div className="rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
+        <div className="rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 p-3 text-center">
+          <p className="text-[11px] font-medium text-purple-700 dark:text-purple-300">Reserved</p>
+          <p className="font-mono-num text-lg font-bold text-purple-800 dark:text-purple-200 mt-0.5">
+            {counts.reserved}
+          </p>
+        </div>
+        <div className="col-span-2 sm:col-span-1 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
           <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Locked</p>
           <p className="font-mono-num text-lg font-bold text-slate-700 dark:text-slate-200 mt-0.5">
             {counts.locked}
@@ -229,10 +264,10 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
                 {sec === 'ALL'
                   ? 'All (S1–S80)'
                   : sec === 'GIRLS'
-                  ? 'Girls: S1–S12, S23–S36'
+                  ? `Girls: ${girlsLabel}`
                   : sec === 'ADMIN'
-                  ? 'Admin: S13–S22, S37–S40'
-                  : 'Boys: S41–S80'}
+                  ? `Admin: ${adminLabel}`
+                  : `Boys: ${boysLabel}`}
               </button>
             ))}
           </div>
@@ -242,7 +277,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
       {/* Status Filter + Color Legend */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {(['ALL', 'OPEN', 'BOOKED', 'LOCKED'] as const).map((st) => (
+          {(['ALL', 'OPEN', 'BOOKED', 'RESERVED', 'LOCKED'] as const).map((st) => (
             <button
               key={st}
               type="button"
@@ -259,12 +294,14 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
                 ? `Available (${counts.open})`
                 : st === 'BOOKED'
                 ? `Booked (${counts.booked})`
+                : st === 'RESERVED'
+                ? `Reserved (${counts.reserved})`
                 : `Locked (${counts.locked})`}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-medium text-slate-600 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-400">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
             Available
@@ -274,24 +311,28 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
             Booked
           </span>
           <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-purple-600" />
+            Reserved
+          </span>
+          <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />
             Locked
           </span>
         </div>
       </div>
 
-      {/* Girls Section (S1–S12 & S23–S36) */}
+      {/* Girls Section */}
       {(!registrationMode || restrictToGender === 'Female') &&
         (sectionFilter === 'ALL' || sectionFilter === 'GIRLS') && (
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
             <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Girls Section (S1–S12 &amp; S23–S36)
+                  Girls Section ({girlsLabel})
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Dedicated female study wing (26 seats) ·{' '}
-                  {scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber) && s.status === 'OPEN').length} open
+                  Dedicated female study wing ({scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber, settings)).length} seats) ·{' '}
+                  {scopedSeats.filter((s) => isGirlsPublicSeat(s.seatNumber, settings) && s.status === 'OPEN').length} open
                 </p>
               </div>
               {restrictToGender === 'Male' && (
@@ -310,18 +351,18 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
           </div>
         )}
 
-      {/* Admin Offline Allotment Section (S13–S22 & S37–S40) — hidden completely in QR registrationMode */}
+      {/* Admin Offline Allotment Section — hidden completely in QR registrationMode */}
       {!registrationMode && (sectionFilter === 'ALL' || sectionFilter === 'ADMIN') && (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900/60 p-4">
           <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
               <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                Admin Desk Reserved (S13–S22 &amp; S37–S40)
+                Admin Desk Reserved ({adminLabel})
               </h4>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Offline Admin approval only (14 seats) ·{' '}
-                {scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber) && s.status === 'OPEN').length} open
+                Offline Admin approval only ({scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber, settings)).length} seats) ·{' '}
+                {scopedSeats.filter((s) => isAdminReservedSeat(s.seatNumber, settings) && s.status === 'OPEN').length} open
               </p>
             </div>
             <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
@@ -338,18 +379,18 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
         </div>
       )}
 
-      {/* Boys Section (S41–S80) */}
+      {/* Boys Section */}
       {(!registrationMode || restrictToGender === 'Male') &&
         (sectionFilter === 'ALL' || sectionFilter === 'BOYS') && (
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4">
             <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Boys Section (S41–S80)
+                  Boys Section ({boysLabel})
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Dedicated male study wing (40 seats) ·{' '}
-                  {scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber) && s.status === 'OPEN').length} open
+                  Dedicated male study wing ({scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber, settings)).length} seats) ·{' '}
+                  {scopedSeats.filter((s) => isBoysPublicSeat(s.seatNumber, settings) && s.status === 'OPEN').length} open
                 </p>
               </div>
               {restrictToGender === 'Female' && (
@@ -370,4 +411,3 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
     </div>
   );
 };
-

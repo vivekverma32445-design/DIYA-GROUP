@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Download, Printer, Share2, X } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import { Download, MessageCircle, Printer, X } from 'lucide-react';
 import {
   addMonthsToDateDisplay,
   buildWhatsAppUrl,
@@ -11,7 +12,7 @@ import {
   numberToIndianWords,
 } from '../lib/api';
 import { useBackStep } from '../lib/backNavigation';
-import type { LibrarySettings, PaymentRecord, Shift } from '../types';
+import type { LibrarySettings, PaymentRecord, PrintPaperSize, Shift } from '../types';
 
 export const OFFICIAL_STAMP_URL = '/assets/aistudio/IMG-20261209-WA0042_1ea0b5c9.jpg';
 export const HEADER_EMBLEM_URL = '/assets/aistudio/IMG-20261209-WA0037_ff3c77c2.jpg';
@@ -96,12 +97,92 @@ function cleanReceiptField(val?: string | null): string {
   return s;
 }
 
-async function renderReceiptToPngBlob(
+function sanitizeFileToken(raw?: string | null, fallback = ''): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+export function buildReceiptPdfFilename(payment: PaymentRecord, shifts: Shift[]): string {
+  const refDate = payment.validFrom || payment.confirmedAt || payment.createdAt;
+  let monthLabel = 'Library';
+  if (refDate) {
+    const dt = new Date(refDate);
+    if (!Number.isNaN(dt.getTime())) {
+      const monthName = new Intl.DateTimeFormat('en-IN', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      }).format(dt);
+      monthLabel = sanitizeFileToken(monthName, 'Library');
+    }
+  }
+  const seatCode = sanitizeFileToken(formatSeatCode(payment.seatNumber), 'Seat');
+  const shiftObj = shifts.find((s) => s.id === payment.shiftId);
+  const shiftToken = sanitizeFileToken(
+    shiftObj?.name || payment.shiftName || shiftObj?.code,
+    'Shift'
+  );
+  const studentToken = sanitizeFileToken(payment.studentName, 'Student').slice(0, 28);
+  return `${monthLabel}_Receipt_Seat_${seatCode}_${shiftToken}_${studentToken}.pdf`;
+}
+
+export function buildReceiptWhatsAppCaption(
+  payment: PaymentRecord,
+  settings: LibrarySettings,
+  shifts: Shift[]
+): string {
+  const headerBrandName = "Diya's The Vision Digital Library";
+  const shift = shifts.find((s) => s.id === payment.shiftId);
+  const timing = shift ? `${shift.startTime} – ${shift.endTime}` : 'As per schedule';
+  const guardianText = cleanReceiptField(payment.fatherName);
+  const aadhaarDisplay = formatMaskedAadhaar(payment.aadhaarNumber, payment.hasAadhaarKyc);
+  const receiptStudentAddress = cleanReceiptField(payment.studentAddress);
+  const startBase = payment.validFrom || payment.confirmedAt || payment.createdAt;
+  const validFromLabel = formatDisplayDate(startBase);
+  const validToLabel = payment.validTo
+    ? formatDisplayDate(payment.validTo)
+    : addMonthsToDateDisplay(startBase, payment.planDuration);
+  const modeTag =
+    payment.method === 'UPI'
+      ? payment.utr && !['QR-UPI-VERIFIED', 'DESK-UPI'].includes(payment.utr)
+        ? `[ Via UPI · UTR: ${payment.utr} ]`
+        : '[ Via UPI ]'
+      : '[ Cash ]';
+
+  const receiptDateStr = formatDisplayDate(
+    payment.paymentDate || payment.confirmedAt || payment.createdAt
+  );
+  const dueVal = Math.max(0, Number(payment.dueAmount || 0));
+  const totalFeeVal = Math.max(payment.amount, Number(payment.totalFee || payment.amount + dueVal));
+
+  return [
+    `*${headerBrandName}*`,
+    `Official Fee Receipt (PDF) — Slip No: ${payment.receiptNo}`,
+    `Date: ${receiptDateStr}`,
+    `Student: ${payment.studentName}`,
+    ...(guardianText ? [`Guardian: ${guardianText}`] : []),
+    ...(aadhaarDisplay ? [`Aadhaar: ${aadhaarDisplay}`] : []),
+    ...(receiptStudentAddress ? [`Address: ${receiptStudentAddress}`] : []),
+    `Seat: ${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber, settings)}) · ${payment.shiftName}`,
+    `Timing: ${timing}`,
+    `Validity: ${validFromLabel} To ${validToLabel} (${payment.planDuration} Month)`,
+    `Amount Paid: Rs. ${payment.amount}/- ${modeTag}`,
+    ...(dueVal > 0
+      ? [`Total Fee: Rs. ${totalFeeVal}/- | Due / Remaining: Rs. ${dueVal}/-`]
+      : []),
+    `Library: ${settings.address}`,
+  ].join('\n');
+}
+
+async function renderReceiptToCanvas(
   payment: PaymentRecord,
   settings: LibrarySettings,
   shifts: Shift[],
   fallbackPhotoUrl?: string | null
-): Promise<Blob | null> {
+): Promise<HTMLCanvasElement | null> {
   const shift = shifts.find((s) => s.id === payment.shiftId);
   const timing = shift ? `${shift.startTime} – ${shift.endTime}` : 'As per schedule';
   const photoUrl = payment.studentPhotoUrl || fallbackPhotoUrl || null;
@@ -130,76 +211,97 @@ async function renderReceiptToPngBlob(
   ctx.fillStyle = bgGrad;
   ctx.fillRect(14, 122, W - 28, H - 280);
 
-  // Top Cyan Header Banner
+  // Top Cyan Header Banner (Taller to fit bigger balanced header logo cleanly)
   ctx.fillStyle = '#BFE3EE';
-  ctx.fillRect(14, 14, W - 28, 108);
+  ctx.fillRect(14, 14, W - 28, 128);
   ctx.strokeStyle = '#1E293B';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(14, 122);
-  ctx.lineTo(W - 14, 122);
+  ctx.moveTo(14, 142);
+  ctx.lineTo(W - 14, 142);
   ctx.stroke();
 
-  const headerName = "Diya's The Vision Digital Library";
+  const headerName = settings.libraryName || "Diya's The Vision Digital Library";
   const cleanPhone = settings.primaryMobile.replace(/^\+91\s*/, '').trim();
+  const headerLogoSrc = settings.customLogoUrl || HEADER_EMBLEM_URL;
+  const headerEmblemImg = await loadImageElement(headerLogoSrc);
 
-  ctx.fillStyle = '#0F172A';
-  ctx.font = '800 30px "Plus Jakarta Sans", system-ui, sans-serif';
-  const headerEmblemImg = await loadImageElement(HEADER_EMBLEM_URL);
-  const titleWidth = ctx.measureText(headerName).width;
   if (headerEmblemImg) {
-    const cleanEmblem = createTransparentWhiteKnockoutCanvas(headerEmblemImg, 224, 185);
-    const emblemH = 44;
-    const emblemW = Math.round((cleanEmblem.width / cleanEmblem.height) * emblemH) || 44;
-    const gap = 12;
-    const totalW = emblemW + gap + titleWidth;
-    const startX = (W - totalW) / 2;
-    ctx.drawImage(cleanEmblem, startX, 24, emblemW, emblemH);
-    ctx.textAlign = 'left';
-    ctx.fillText(headerName, startX + emblemW + gap, 58);
+    const cleanEmblem = createTransparentWhiteKnockoutCanvas(headerEmblemImg, 232, 195);
+    const emblemSize = 96;
+    const emblemX = 32;
+    const emblemY = 30;
+    ctx.drawImage(cleanEmblem, emblemX, emblemY, emblemSize, emblemSize);
+
+    const textAreaLeft = emblemX + emblemSize + 20;
+    const textAreaWidth = W - 28 - textAreaLeft;
+    const textCenterX = textAreaLeft + textAreaWidth / 2;
+
+    ctx.fillStyle = '#0F172A';
+    let titleFontSize = 31;
+    ctx.font = `800 ${titleFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    while (ctx.measureText(headerName).width > textAreaWidth && titleFontSize > 20) {
+      titleFontSize -= 1;
+      ctx.font = `800 ${titleFontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(headerName, textCenterX, 72);
+
+    ctx.font = '600 17px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#1E293B';
+    const subLine = `${settings.address || 'Near Bhaduara Petrol Pump, Bhaduara'} | ${cleanPhone}`;
+    const subLines = wrapTextLines(ctx, subLine, textAreaWidth).slice(0, 2);
+    subLines.forEach((sl, idx) => {
+      ctx.fillText(sl, textCenterX, 102 + idx * 22);
+    });
   } else {
     ctx.textAlign = 'center';
-    ctx.fillText(headerName, W / 2, 60);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '800 30px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(headerName, W / 2, 70);
+    ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#1E293B';
+    ctx.fillText(`${settings.address} | ${cleanPhone}`, W / 2, 108);
   }
 
-  ctx.textAlign = 'center';
-  ctx.font = '600 18px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillStyle = '#1E293B';
-  ctx.fillText(`Near Bhaduara Petrol Pump, Bhaduara | ${cleanPhone}`, W / 2, 96);
-
   // FEE RECEIPT + Slip No / Date
+  ctx.textAlign = 'center';
   ctx.fillStyle = '#0F172A';
   ctx.font = '800 22px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('FEE RECEIPT', W / 2, 158);
+  ctx.fillText('FEE RECEIPT', W / 2, 174);
 
   ctx.textAlign = 'left';
   ctx.font = '600 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Slip No: ', 36, 196);
+  ctx.fillText('Slip No: ', 36, 208);
   const slipLabelW = ctx.measureText('Slip No: ').width;
   ctx.font = '800 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(payment.receiptNo, 36 + slipLabelW, 196);
+  ctx.fillText(payment.receiptNo, 36 + slipLabelW, 208);
 
-  const dateText = formatDisplayDate(payment.confirmedAt || payment.createdAt);
+  const dateText = formatDisplayDate(
+    payment.paymentDate || payment.confirmedAt || payment.createdAt
+  );
   ctx.textAlign = 'right';
   ctx.font = '800 19px "Plus Jakarta Sans", system-ui, sans-serif';
   const dateValW = ctx.measureText(dateText).width;
-  ctx.fillText(dateText, W - 36, 196);
+  ctx.fillText(dateText, W - 36, 208);
   ctx.font = '600 19px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Date: ', W - 36 - dateValW, 196);
+  ctx.fillText('Date: ', W - 36 - dateValW, 208);
 
-  // Background Image Watermark (4th logo with white background knocked out)
-  const watermarkImg = await loadImageElement(RECEIPT_WATERMARK_URL);
+  // Background Image Watermark (Editable logo & opacity from Admin Settings)
+  const wmSrc = settings.watermarkLogoUrl || RECEIPT_WATERMARK_URL;
+  const wmOpacity = Math.max(0.05, Math.min(0.4, Number(settings.watermarkOpacity ?? 0.18)));
+  const watermarkImg = await loadImageElement(wmSrc);
   if (watermarkImg) {
     const cleanWatermark = createTransparentWhiteKnockoutCanvas(watermarkImg, 224, 185);
-    const wmMaxW = photoImg ? 460 : 380;
-    const wmMaxH = photoImg ? 460 : 380;
+    const wmMaxW = photoImg ? 470 : 390;
+    const wmMaxH = photoImg ? 470 : 390;
     const wmScale = Math.min(wmMaxW / cleanWatermark.width, wmMaxH / cleanWatermark.height);
     const wmW = cleanWatermark.width * wmScale;
     const wmH = cleanWatermark.height * wmScale;
     const wmX = (W - wmW) / 2;
-    const wmY = 122 + (H - 280 - wmH) / 2 + 24;
+    const wmY = 142 + (H - 300 - wmH) / 2 + 24;
     ctx.save();
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = wmOpacity;
     ctx.drawImage(cleanWatermark, wmX, wmY, wmW, wmH);
     ctx.restore();
   }
@@ -288,7 +390,7 @@ async function renderReceiptToPngBlob(
   ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText('Seat:', labelX, y);
   ctx.font = '600 22px "Plus Jakarta Sans", system-ui, sans-serif';
-  const seatStr = `${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber)})`;
+  const seatStr = `${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber, settings)})`;
   ctx.fillText(seatStr, valueX, y);
   const shiftLabelX = valueX + ctx.measureText(seatStr).width + 26;
   ctx.font = '700 22px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -327,6 +429,19 @@ async function renderReceiptToPngBlob(
   ctx.fillStyle = '#0F172A';
   ctx.fillText(modeLabel, valueX, y);
 
+  const dueAmount = Math.max(0, Number(payment.dueAmount || 0));
+  if (dueAmount > 0) {
+    const totalFee = Math.max(payment.amount, Number(payment.totalFee || payment.amount + dueAmount));
+    y += 30;
+    ctx.font = '800 19px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillStyle = '#B91C1C';
+    ctx.fillText(
+      `Total Fee: Rs. ${totalFee.toLocaleString('en-IN')}/-  |  Due / Remaining: Rs. ${dueAmount.toLocaleString('en-IN')}/-`,
+      labelX,
+      y
+    );
+  }
+
   // Bottom Row: Rs. Amount Box + Official Red Stamp + Signatory
   const boxY = H - 96;
   const amountLabel = `Rs. ${payment.amount.toLocaleString('en-IN')}/-`;
@@ -356,7 +471,160 @@ async function renderReceiptToPngBlob(
   ctx.fillStyle = '#334155';
   ctx.fillText(settings.libraryName, W - 158, H - 40);
 
-  return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return canvas;
+}
+
+export async function renderReceiptToPdfBlob(
+  payment: PaymentRecord,
+  settings: LibrarySettings,
+  shifts: Shift[],
+  fallbackPhotoUrl?: string | null,
+  paperSize: PrintPaperSize = 'A4'
+): Promise<{ blob: Blob; fileName: string } | null> {
+  const canvas = await renderReceiptToCanvas(payment, settings, shifts, fallbackPhotoUrl);
+  if (!canvas) return null;
+
+  const baseFileName = buildReceiptPdfFilename(payment, shifts);
+  const fileName =
+    paperSize === 'A4' ? baseFileName : baseFileName.replace(/\.pdf$/i, `_${paperSize}.pdf`);
+  const imgData = canvas.toDataURL('image/jpeg', 0.94);
+
+  const formatOpt: 'a4' | 'a5' | [number, number] =
+    paperSize === 'A5' ? 'a5' : paperSize === '4x6' ? [101.6, 152.4] : 'a4';
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: formatOpt,
+    compress: true,
+  });
+
+  doc.setProperties({
+    title: fileName.replace(/\.pdf$/i, ''),
+    subject: `Official Library Fee Receipt — ${payment.studentName} (${formatSeatCode(payment.seatNumber)})`,
+    author: settings.libraryName || "Diya's Digital Library",
+    creator: "Diya's Digital Library",
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = paperSize === '4x6' ? 5 : paperSize === 'A5' ? 8 : 12;
+  const marginY = paperSize === '4x6' ? 5 : paperSize === 'A5' ? 8 : 12;
+  const maxW = pageW - marginX * 2;
+  const maxH = pageH - marginY * 2;
+  const aspect = canvas.width / canvas.height;
+
+  let drawW = maxW;
+  let drawH = drawW / aspect;
+  if (drawH > maxH) {
+    drawH = maxH;
+    drawW = drawH * aspect;
+  }
+  const offsetX = (pageW - drawW) / 2;
+  const offsetY = Math.max(marginY, (pageH - drawH) / 2);
+
+  doc.addImage(imgData, 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+  const blob = doc.output('blob');
+  return { blob, fileName };
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export async function downloadReceiptPdf(
+  payment: PaymentRecord,
+  settings: LibrarySettings,
+  shifts: Shift[],
+  fallbackPhotoUrl?: string | null,
+  paperSize: PrintPaperSize = 'A4'
+): Promise<{ ok: boolean; fileName?: string }> {
+  const rendered = await renderReceiptToPdfBlob(
+    payment,
+    settings,
+    shifts,
+    fallbackPhotoUrl,
+    paperSize
+  );
+  if (!rendered) return { ok: false };
+  triggerBlobDownload(rendered.blob, rendered.fileName);
+  return { ok: true, fileName: rendered.fileName };
+}
+
+export async function downloadBulkReceiptsPdf(
+  payments: PaymentRecord[],
+  settings: LibrarySettings,
+  shifts: Shift[],
+  photoByStudentId?: Map<string, string | null | undefined>,
+  periodLabel?: string,
+  onProgress?: (done: number, total: number) => void
+): Promise<string | null> {
+  if (payments.length === 0) return null;
+
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const safePeriod =
+    (periodLabel || new Date().toISOString().slice(0, 10))
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40) || 'Library';
+  const fileName = `Diyas_Library_All_Receipts_${safePeriod}_${payments.length}_Records.pdf`;
+
+  doc.setProperties({
+    title: fileName.replace(/\.pdf$/i, ''),
+    subject: `Bulk Official Fee Receipts — ${settings.libraryName}`,
+    author: settings.libraryName || "Diya's Digital Library",
+    creator: "Diya's Digital Library",
+  });
+
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const marginY = 12;
+  const maxW = pageW - marginX * 2;
+  const maxH = pageH - marginY * 2;
+
+  let addedPages = 0;
+  for (let i = 0; i < payments.length; i++) {
+    const p = payments[i];
+    const photo = photoByStudentId?.get(p.studentId) ?? null;
+    const canvas = await renderReceiptToCanvas(p, settings, shifts, photo);
+    if (canvas) {
+      if (addedPages > 0) doc.addPage('a4', 'portrait');
+      const aspect = canvas.width / Math.max(1, canvas.height);
+      let drawW = maxW;
+      let drawH = drawW / aspect;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * aspect;
+      }
+      const offsetX = (pageW - drawW) / 2;
+      const offsetY = Math.max(marginY, (pageH - drawH) / 2);
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
+      doc.addImage(imgData, 'JPEG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+      canvas.width = 0;
+      canvas.height = 0;
+      addedPages += 1;
+    }
+    onProgress?.(i + 1, payments.length);
+    await new Promise((r) => window.setTimeout(r, 0));
+  }
+
+  if (addedPages === 0) return null;
+  triggerBlobDownload(doc.output('blob'), fileName);
+  return fileName;
 }
 
 export async function downloadReceiptPng(
@@ -365,17 +633,49 @@ export async function downloadReceiptPng(
   shifts: Shift[],
   fallbackPhotoUrl?: string | null
 ): Promise<boolean> {
-  const blob = await renderReceiptToPngBlob(payment, settings, shifts, fallbackPhotoUrl);
-  if (!blob) return false;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `Fee-Receipt-${payment.receiptNo}.png`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  return true;
+  const res = await downloadReceiptPdf(payment, settings, shifts, fallbackPhotoUrl);
+  return res.ok;
+}
+
+export async function shareReceiptPdfToWhatsApp(
+  payment: PaymentRecord,
+  settings: LibrarySettings,
+  shifts: Shift[],
+  fallbackPhotoUrl?: string | null
+): Promise<'shared' | 'downloaded_and_whatsapp' | 'failed'> {
+  const rendered = await renderReceiptToPdfBlob(payment, settings, shifts, fallbackPhotoUrl);
+  const caption = buildReceiptWhatsAppCaption(payment, settings, shifts);
+
+  if (rendered && typeof navigator !== 'undefined' && navigator.share) {
+    const file = new File([rendered.blob], rendered.fileName, { type: 'application/pdf' });
+    if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({
+          title: rendered.fileName.replace(/\.pdf$/i, ''),
+          text: caption,
+          files: [file],
+        });
+        return 'shared';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return 'shared';
+        }
+      }
+    }
+  }
+
+  // Fallback for desktop / browsers without Web Share PDF file support:
+  // Download the named PDF file directly AND open the student's WhatsApp chat.
+  if (rendered) {
+    triggerBlobDownload(rendered.blob, rendered.fileName);
+  }
+  const url = buildWhatsAppUrl(payment.mobile, caption);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.target = '_blank';
+  anchor.rel = 'noreferrer';
+  anchor.click();
+  return rendered ? 'downloaded_and_whatsapp' : 'failed';
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({
@@ -388,12 +688,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   useBackStep(Boolean(payment), onClose, 40, 'receipt-modal');
 
   const [busyAction, setBusyAction] = useState<'download' | 'share' | null>(null);
+  const [paperSize, setPaperSize] = useState<PrintPaperSize>('A4');
 
   const shift = payment ? shifts.find((s) => s.id === payment.shiftId) : undefined;
   const timing = shift ? `${shift.startTime} – ${shift.endTime}` : 'As per schedule';
   const studentPhoto = payment?.studentPhotoUrl || fallbackPhotoUrl || null;
   const cleanPhone = settings.primaryMobile.replace(/^\+91\s*/, '').trim();
-  const headerBrandName = "Diya's The Vision Digital Library";
+  const headerBrandName = settings.libraryName || "Diya's The Vision Digital Library";
+  const headerLogoSrc = settings.customLogoUrl || HEADER_EMBLEM_URL;
+  const watermarkLogoSrc = settings.watermarkLogoUrl || RECEIPT_WATERMARK_URL;
+  const watermarkOpacity = Math.max(0.05, Math.min(0.4, Number(settings.watermarkOpacity ?? 0.18)));
+  const dueAmount = Math.max(0, Number(payment?.dueAmount || 0));
+  const totalFee = payment
+    ? Math.max(payment.amount, Number(payment.totalFee || payment.amount + dueAmount))
+    : 0;
+  const receiptDateLabel = formatDisplayDate(
+    payment?.paymentDate || payment?.confirmedAt || payment?.createdAt
+  );
 
   const modeTag = payment
     ? payment.method === 'UPI'
@@ -418,27 +729,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   const receiptStudentAddress = payment ? cleanReceiptField(payment.studentAddress) : '';
 
-  const whatsappText = payment
-    ? [
-        `*${headerBrandName}*`,
-        `Official Fee Receipt — Slip No: ${payment.receiptNo}`,
-        `Date: ${formatDisplayDate(payment.confirmedAt || payment.createdAt)}`,
-        `Student: ${payment.studentName}`,
-        ...(guardianText ? [`Guardian: ${guardianText}`] : []),
-        ...(aadhaarDisplay ? [`Aadhaar: ${aadhaarDisplay}`] : []),
-        ...(receiptStudentAddress ? [`Address: ${receiptStudentAddress}`] : []),
-        `Seat: ${formatSeatCode(payment.seatNumber)} (${getSeatSection(payment.seatNumber)}) · ${payment.shiftName}`,
-        `Validity: ${validFromLabel} To ${validToLabel} (${payment.planDuration} Month)`,
-        `Amount Paid: Rs. ${payment.amount}/- ${modeTag}`,
-        `Library: ${settings.address}`,
-      ].join('\n')
-    : '';
-
-  const handleDownloadPng = async () => {
+  const handleDownloadPdf = async () => {
     if (!payment || busyAction) return;
     setBusyAction('download');
     try {
-      await downloadReceiptPng(payment, settings, shifts, fallbackPhotoUrl);
+      await downloadReceiptPdf(payment, settings, shifts, fallbackPhotoUrl, paperSize);
     } finally {
       setBusyAction(null);
     }
@@ -448,28 +743,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     if (!payment || busyAction) return;
     setBusyAction('share');
     try {
-      const blob = await renderReceiptToPngBlob(payment, settings, shifts, fallbackPhotoUrl);
-      if (blob && typeof navigator !== 'undefined' && navigator.share) {
-        const file = new File([blob], `Fee-Receipt-${payment.receiptNo}.png`, { type: 'image/png' });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })) {
-          try {
-            await navigator.share({
-              title: `${headerBrandName} — Slip ${payment.receiptNo}`,
-              text: whatsappText,
-              files: [file],
-            });
-            return;
-          } catch {
-            // User canceled or native share unsupported for files -> fall back to WhatsApp link
-          }
-        }
-      }
-      const url = buildWhatsAppUrl(payment.mobile, whatsappText);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.target = '_blank';
-      anchor.rel = 'noreferrer';
-      anchor.click();
+      await shareReceiptPdfToWhatsApp(payment, settings, shifts, fallbackPhotoUrl);
     } finally {
       setBusyAction(null);
     }
@@ -522,34 +796,37 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 id="printable-receipt"
                 className="bg-white text-slate-950 border-[1.5px] border-slate-800 shadow-sm overflow-hidden select-text"
               >
-                {/* Top Cyan Header Bar */}
-                <div className="bg-[#BFE3EE] border-b border-slate-800 px-3 py-2.5 text-center">
-                  <div className="flex items-center justify-center gap-2">
+                {/* Top Cyan Header Bar — Bigger Balanced Logo */}
+                <div className="bg-[#BFE3EE] border-b border-slate-800 px-3.5 py-3 flex items-center gap-3">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-white/80 p-1 border border-slate-800/20 flex items-center justify-center shrink-0 overflow-hidden">
                     <img
-                      src={HEADER_EMBLEM_URL}
-                      alt="DV Emblem"
-                      className="w-7 h-7 sm:w-8 sm:h-8 object-contain mix-blend-multiply shrink-0"
+                      src={headerLogoSrc}
+                      alt="Library Emblem"
+                      className="w-full h-full object-contain mix-blend-multiply"
                     />
-                    <h4 className="font-display text-[17px] sm:text-xl font-extrabold tracking-tight text-slate-950 leading-tight">
+                  </div>
+                  <div className="min-w-0 flex-1 text-center pr-1 sm:pr-3">
+                    <h4 className="font-display text-base sm:text-xl font-extrabold tracking-tight text-slate-950 leading-tight break-words">
                       {headerBrandName}
                     </h4>
+                    <p className="text-[11px] sm:text-xs font-semibold text-slate-900 mt-0.5 leading-snug break-words">
+                      {settings.address} | <span className="font-mono-num">{cleanPhone}</span>
+                    </p>
                   </div>
-                  <p className="text-[11px] sm:text-xs font-medium text-slate-900 mt-0.5 leading-snug">
-                    Near Bhaduara Petrol Pump, Bhaduara | <span className="font-mono-num">{cleanPhone}</span>
-                  </p>
                 </div>
 
                 {/* Inner Watermarked Sheet */}
                 <div className="relative bg-gradient-to-br from-[#F9FBFC] via-[#EFF4F8] to-[#E5EDF4] px-4 sm:px-5 pt-2.5 pb-4 overflow-hidden">
-                  {/* Subtle Background Image Watermark */}
+                  {/* Editable Centre Watermark */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0 overflow-hidden"
                   >
                     <img
-                      src={RECEIPT_WATERMARK_URL}
+                      src={watermarkLogoSrc}
                       alt=""
-                      className="w-[280px] sm:w-[330px] max-w-[82%] object-contain mix-blend-multiply opacity-[0.14]"
+                      style={{ opacity: watermarkOpacity }}
+                      className="w-[280px] sm:w-[340px] max-w-[82%] object-contain mix-blend-multiply"
                     />
                   </div>
 
@@ -563,7 +840,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                         Slip No: <strong className="font-mono-num font-extrabold text-slate-950">{payment.receiptNo}</strong>
                       </span>
                       <span>
-                        Date: <strong className="font-mono-num font-extrabold text-slate-950">{formatDisplayDate(payment.confirmedAt || payment.createdAt)}</strong>
+                        Date: <strong className="font-mono-num font-extrabold text-slate-950">{receiptDateLabel}</strong>
                       </span>
                     </div>
 
@@ -616,7 +893,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                         <span className="font-bold">Seat:</span>
                         <span className="font-medium break-words">
                           <span className="font-mono-num font-semibold">
-                            {formatSeatCode(payment.seatNumber)} ({getSeatSection(payment.seatNumber)})
+                            {formatSeatCode(payment.seatNumber)} ({getSeatSection(payment.seatNumber, settings)})
                           </span>
                           <span className="mx-2 font-bold">Shift / Batch:</span>
                           <span className="font-semibold">{payment.shiftName}</span>
@@ -641,6 +918,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                           </p>
                         </div>
                       </div>
+                      {dueAmount > 0 && (
+                        <div className="mt-2 p-2 rounded-lg bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-2 text-xs text-red-800">
+                          <span className="font-bold">
+                            Total Fee: Rs. {totalFee.toLocaleString('en-IN')}/-
+                          </span>
+                          <span className="font-extrabold">
+                            Due / Remaining: Rs. {dueAmount.toLocaleString('en-IN')}/-
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -671,35 +958,58 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="px-4 sm:px-6 py-4 flex flex-wrap sm:flex-nowrap items-center gap-2.5 print:hidden bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void handleDownloadPng()}
-                className="flex-1 min-w-[130px] py-2.5 px-3.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Download className="w-4 h-4" />
-                {busyAction === 'download' ? 'Preparing...' : 'Download Receipt'}
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void handleShareReceipt()}
-                className="flex-1 min-w-[120px] py-2.5 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Share2 className="w-4 h-4" />
-                {busyAction === 'share' ? 'Sharing...' : 'Share'}
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="py-2.5 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                title="Print / Save PDF"
-              >
-                <Printer className="w-4 h-4" />
-                Print
-              </button>
+            {/* Print Size + Action Buttons */}
+            <div className="px-4 sm:px-6 py-3.5 space-y-2.5 print:hidden bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  PDF / Print Size:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(['A4', 'A5', '4x6'] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setPaperSize(sz)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                        paperSize === sz
+                          ? 'bg-[#0B4F28] text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                      }`}
+                    >
+                      {sz === '4x6' ? '4×6 inch' : sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleDownloadPdf()}
+                  className="flex-1 min-w-[130px] py-2.5 px-3.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="w-4 h-4" />
+                  {busyAction === 'download' ? 'Creating PDF...' : `Download PDF (${paperSize})`}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleShareReceipt()}
+                  className="flex-1 min-w-[140px] py-2.5 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  {busyAction === 'share' ? 'Preparing PDF...' : 'Send PDF (WhatsApp)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="py-2.5 px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  title="Print Receipt"
+                >
+                  <Printer className="w-4 h-4" />
+                  Print
+                </button>
+              </div>
             </div>
           </motion.div>
         </motion.div>

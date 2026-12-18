@@ -9,6 +9,7 @@ import {
   Moon,
   Sun,
 } from 'lucide-react';
+import { formatSeatAllocationLine } from '../lib/api';
 import type { CyberCafeSettings, LibrarySettings } from '../types';
 import {
   BrandLogo,
@@ -17,6 +18,7 @@ import {
   GROUP_LOGO_URL,
   SAMRAT_CLUB_LOGO_URL,
 } from './BrandLogo';
+import { PublicGallerySection } from './GalleryAndSocial';
 
 interface UserHubPortalProps {
   settings: LibrarySettings;
@@ -41,8 +43,10 @@ export const UserHubPortal: React.FC<UserHubPortalProps> = ({
   onOpenCyberCafe,
   onOpenSamratClub,
 }) => {
-  const subjectsText =
-    cafeSettings.competitionSubjects?.trim() || 'GK / GS · Science · Mathematics';
+  const sacTitle =
+    cafeSettings.competitionTitle?.trim() ||
+    'SUBJECTIVE KNOWLEDGE AND GENERAL KNOWLEDGE COMPETITION';
+  const seatSummary = formatSeatAllocationLine(settings);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100">
@@ -122,9 +126,9 @@ export const UserHubPortal: React.FC<UserHubPortalProps> = ({
 
               <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-slate-300">
                 {[
-                  'Dedicated Girls (S1–S12, S23–S36) & Boys (S41–S80) study zones',
-                  '4 Regular Shifts + Full Day Access with live seat map',
-                  'QR Admission Form & Instant Seat Verification',
+                  `Seating: ${seatSummary}`,
+                  'Flexible Shifts + Full Day Access with live seat map',
+                  'Online / QR Admission Form & Instant Seat Verification',
                   'Dynamic UPI QR fee renewal, Wi-Fi password & PDF receipts',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
@@ -208,32 +212,32 @@ export const UserHubPortal: React.FC<UserHubPortalProps> = ({
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-white border border-amber-300 dark:border-amber-800 p-1 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
                   <img
-                    src={SAMRAT_CLUB_LOGO_URL}
-                    alt="Samrat Ashok Club"
+                    src={cafeSettings.sacCustomLogoUrl || SAMRAT_CLUB_LOGO_URL}
+                    alt={cafeSettings.sacOrgName || 'Samrat Ashok Club'}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-contain rounded-xl"
                   />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white leading-tight">
-                    Samrat Ashok Club
+                  <h2 className="font-aparajita text-xl font-extrabold text-slate-900 dark:text-white leading-tight">
+                    {cafeSettings.sacOrgName || 'सम्राट अशोक क्लब'}
                   </h2>
-                  <p className="text-xs font-semibold text-[#8B1E1E] dark:text-amber-400 mt-0.5">
-                    {subjectsText} Competition
+                  <p className="font-aparajita text-xs font-bold text-[#8B1E1E] dark:text-amber-400 mt-0.5">
+                    {cafeSettings.sacBranchText || 'शाखा अशोक विहार देवकली'}
                   </p>
                 </div>
               </div>
 
               <p className="mt-4 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Dedicated portal for Samrat Ashok Club&apos;s GK/GS, Science &amp; Maths Competition with separate options for Students and Competition Management Staff.
+                {sacTitle} — Easy registration, instant A4 form receipt, results, and staff ID portal.
               </p>
 
               <ul className="mt-5 space-y-2.5 text-sm text-slate-700 dark:text-slate-300">
                 {[
-                  'Student Competition Form & Instant Application Slip',
-                  'Admit Card generated & saved directly in Admin Panel',
-                  'Management Staff Form & Official Staff ID Card Generator',
-                  'Live portal open/close & schedule controlled by Admin',
+                  'Student Competition Form & Instant A4 Form Receipt',
+                  'Track Application Status, Results & Class-wise Result Files',
+                  'Admit Cards issued & controlled by Administration',
+                  'Management Staff Portal & Official Membership ID Card',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
                     <span className="w-5 h-5 rounded-full bg-amber-50 dark:bg-amber-950/70 text-[#8B1E1E] dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -255,6 +259,16 @@ export const UserHubPortal: React.FC<UserHubPortalProps> = ({
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </button>
           </div>
+        </div>
+
+        <div className="mt-8">
+          <PublicGallerySection
+            settings={settings}
+            cafeSettings={cafeSettings}
+            defaultCategory="all"
+            title="Campus & Event Gallery"
+            subtitle="Library, Cyber Cafe & Samrat Ashok Club photos"
+          />
         </div>
       </main>
     </div>

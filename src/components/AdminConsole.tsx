@@ -2,19 +2,28 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } fro
 import {
   AlertTriangle,
   Armchair,
+  BookmarkCheck,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Database,
   Download,
   Edit3,
   Eye,
+  EyeOff,
+  FileSpreadsheet,
+  FileText,
   GraduationCap,
+  History,
+  Image as ImageIcon,
   IndianRupee,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   Lock,
   LogOut,
   Megaphone,
@@ -22,12 +31,17 @@ import {
   MessageSquare,
   MessageSquareWarning,
   Moon,
+  Paperclip,
   Phone,
   Plus,
+  Power,
+  QrCode,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
   Unlock,
@@ -44,7 +58,9 @@ import {
   compressAndUploadImage,
   formatAadhaarNumberInput,
   formatDisplayDate,
+  formatFullDisplayDate,
   formatIstTime,
+  formatSeatAllocationLine,
   formatSeatCode,
   getDaysRemaining,
   getSeatSectionLabel,
@@ -73,8 +89,20 @@ import type {
   ShiftId,
 } from '../types';
 import { BrandLogo } from './BrandLogo';
+import { CustomSelect } from './CustomSelect';
+import {
+  DeletedStudentsTab,
+  downloadStudentsCsv,
+  LibrarySettingsTab,
+  LibraryTermsTab,
+} from './LibrarySettingsPanel';
+import { LibraryWorksheetModal } from './LibraryWorksheetModal';
 import { QrCodeDisplay } from './QrComponents';
-import { downloadReceiptPng, ReceiptModal } from './ReceiptModal';
+import {
+  downloadReceiptPdf,
+  ReceiptModal,
+  shareReceiptPdfToWhatsApp,
+} from './ReceiptModal';
 import { SeatGrid } from './SeatGrid';
 import { ZoomableImageModal } from './ZoomableImageModal';
 
@@ -88,13 +116,21 @@ type AdminTab =
   | 'seats'
   | 'shifts'
   | 'payments'
-  | 'complaints';
+  | 'complaints'
+  | 'terms'
+  | 'deleted'
+  | 'settings';
+
+function getTodayIstDate(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+}
 
 interface AdminOverviewPayload {
   stats: AdminStats;
   settings: LibrarySettings;
   shifts: Shift[];
   students: PublicUser[];
+  deletedStudents?: PublicUser[];
   registrationRequests: RegistrationRequest[];
   payments: PaymentRecord[];
   complaints: Complaint[];
@@ -137,7 +173,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [pwdFilter, setPwdFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [pwdSearch, setPwdSearch] = useState('');
 
-  // Announcements Tab
+  // Announcements & App-Wide Sponsorship Tab
+  const [annSubFilter, setAnnSubFilter] = useState<'all' | 'sponsorships' | 'notices'>('all');
   const [annModalOpen, setAnnModalOpen] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
   const [annCat, setAnnCat] = useState<Announcement['category']>('Notice');
@@ -147,6 +184,28 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   >('1440');
   const [annCustomVal, setAnnCustomVal] = useState<number>(2);
   const [annCustomUnit, setAnnCustomUnit] = useState<'mins' | 'hours' | 'days'>('hours');
+  const [annAttachmentUrl, setAnnAttachmentUrl] = useState('');
+  const [annAttachmentName, setAnnAttachmentName] = useState('');
+  const [annAttachmentType, setAnnAttachmentType] = useState<'pdf' | 'image' | 'file' | ''>('');
+  const [annUploading, setAnnUploading] = useState(false);
+
+  // Sponsorship / Offer Pop-up Modal
+  const [sponsorModalOpen, setSponsorModalOpen] = useState(false);
+  const [sponsorCat, setSponsorCat] = useState<'Sponsorship' | 'Offer'>('Sponsorship');
+  const [sponsorTitle, setSponsorTitle] = useState('');
+  const [sponsorMsg, setSponsorMsg] = useState('');
+  const [sponsorImageUrl, setSponsorImageUrl] = useState('');
+  const [sponsorUploading, setSponsorUploading] = useState(false);
+  const [sponsorPublishing, setSponsorPublishing] = useState(false);
+  const [sponsorStartMode, setSponsorStartMode] = useState<'now' | 'schedule'>('now');
+  const [sponsorStartDateTime, setSponsorStartDateTime] = useState('');
+  const [sponsorEndMode, setSponsorEndMode] = useState<'duration' | 'datetime'>('duration');
+  const [sponsorDurationPreset, setSponsorDurationPreset] = useState<
+    '5' | '30' | '60' | '360' | '720' | '1440' | '4320' | '10080' | 'custom'
+  >('1440');
+  const [sponsorCustomVal, setSponsorCustomVal] = useState<number>(2);
+  const [sponsorCustomUnit, setSponsorCustomUnit] = useState<'mins' | 'hours' | 'days'>('hours');
+  const [sponsorEndDateTime, setSponsorEndDateTime] = useState('');
 
   // Students Tab
   const [studentSearch, setStudentSearch] = useState('');
@@ -164,8 +223,22 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     planDuration: 1 as 1 | 2 | 3,
     seatNumber: 41,
     paymentMethod: 'CASH' as 'CASH' | 'UPI',
+    paymentDate: getTodayIstDate(),
+    amount: initialShifts[0]?.fee1Month || 500,
   });
+  const [generatedCreds, setGeneratedCreds] = useState<{
+    fullName: string;
+    studentLoginId: string;
+    mobile: string;
+    password: string;
+    seatNumber?: number | null;
+    payment?: PaymentRecord | null;
+  } | null>(null);
   const [editStudent, setEditStudent] = useState<PublicUser | null>(null);
+  const [editStudentNewPassword, setEditStudentNewPassword] = useState('');
+  const [deleteStudentTarget, setDeleteStudentTarget] = useState<PublicUser | null>(null);
+  const [deleteBackupDone, setDeleteBackupDone] = useState(false);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
 
   // Offline Seat Allotment & Optional Direct Admission Modal (No QR Required)
   const [allotModalOpen, setAllotModalOpen] = useState(false);
@@ -200,12 +273,38 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   // Shifts Tab
   const [editingShift, setEditingShift] = useState<Shift | null>(null);
+  const [createShiftOpen, setCreateShiftOpen] = useState(false);
+  const [creatingShift, setCreatingShift] = useState(false);
+  const [newShiftDraft, setNewShiftDraft] = useState({
+    code: 'SHIFT 6',
+    name: '',
+    startTime: '02:00 PM',
+    endTime: '08:00 PM',
+    entryExitWindow: '01:30 PM – 08:30 PM (±30 min)',
+    fee1Month: 500,
+    fee2Month: '' as string,
+    fee3Month: '' as string,
+    enabled: true,
+  });
 
   // Payments Tab
   const [paySearch, setPaySearch] = useState('');
   const [payFilter, setPayFilter] = useState<'ALL' | 'CONFIRMED' | 'PENDING' | 'CASH' | 'UPI'>('ALL');
+  const [payMonthFilter, setPayMonthFilter] = useState<string>('ALL');
+  const [confirmRevenueResetOpen, setConfirmRevenueResetOpen] = useState(false);
+  const [resettingRevenue, setResettingRevenue] = useState(false);
   const [upiEditorOpen, setUpiEditorOpen] = useState(false);
-  const [upiDraft, setUpiDraft] = useState({ upiId: initialSettings.upiId, upiPayeeName: initialSettings.upiPayeeName });
+  const [upiDraft, setUpiDraft] = useState<{
+    upiId: string;
+    upiPayeeName: string;
+    paymentQrUrl: string | null;
+  }>({
+    upiId: initialSettings.upiId,
+    upiPayeeName: initialSettings.upiPayeeName,
+    paymentQrUrl: initialSettings.paymentQrUrl || null,
+  });
+  const [uploadingPaymentQr, setUploadingPaymentQr] = useState(false);
+  const [savingUpi, setSavingUpi] = useState(false);
   const [wifiEditorOpen, setWifiEditorOpen] = useState(false);
   const [wifiDraft, setWifiDraft] = useState({ wifiSsid: initialSettings.wifiSsid, wifiPassword: initialSettings.wifiPassword });
   const [collectCashOpen, setCollectCashOpen] = useState(false);
@@ -214,18 +313,47 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
     planDuration: 1 as 1 | 2 | 3,
     seatNumber: 41,
-    amount: 500,
+    totalFee: initialShifts[0]?.fee1Month || 500,
+    amount: initialShifts[0]?.fee1Month || 500,
     method: 'CASH' as 'CASH' | 'UPI',
+    paymentDate: getTodayIstDate(),
   });
 
   // Complaints Tab
   const [replyModal, setReplyModal] = useState<Complaint | null>(null);
   const [replyText, setReplyText] = useState('');
 
-  // Maintenance / Password / Modals
+  // Maintenance / Password / Modals / Bulk Worksheet
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [resettingSlate, setResettingSlate] = useState(false);
+  const [refreshingStorage, setRefreshingStorage] = useState(false);
+  const [cleanOldModalOpen, setCleanOldModalOpen] = useState(false);
+  const [cleaningOld, setCleaningOld] = useState(false);
+  const [cleanOldPreview, setCleanOldPreview] = useState<{
+    days: number;
+    removedAttendance: number;
+    removedComplaints: number;
+    removedPayments: number;
+    removedRegistrations: number;
+    removedPasswordRequests: number;
+    removedAnnouncements: number;
+    removedSessions: number;
+    totalRemoved: number;
+  } | null>(null);
+  const [worksheetModalOpen, setWorksheetModalOpen] = useState(false);
+  const [worksheetInitialPeriod, setWorksheetInitialPeriod] = useState<string>('ALL');
+  const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
   const [adminPassModal, setAdminPassModal] = useState(false);
-  const [adminPassForm, setAdminPassForm] = useState({ cur: '', next: '' });
+  const [adminPassMode, setAdminPassMode] = useState<'change' | 'masterKey'>('change');
+  const [adminPassForm, setAdminPassForm] = useState({
+    cur: '',
+    masterKey: '',
+    next: '',
+    confirm: '',
+  });
+  const [showAdminPass, setShowAdminPass] = useState(false);
+  const [adminPassSaving, setAdminPassSaving] = useState(false);
+  const [adminPassErr, setAdminPassErr] = useState('');
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
   const [zoomImage, setZoomImage] = useState<{ url: string; title: string; subtitle?: string } | null>(null);
 
@@ -266,6 +394,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   useBackStep(tab !== 'dashboard', () => setTab('dashboard'), 20, 'admin-console-tab');
   useBackStep(declineModal !== null, () => setDeclineModal(null), 40, 'admin-decline-modal');
   useBackStep(annModalOpen, () => setAnnModalOpen(false), 40, 'admin-announcement-modal');
+  useBackStep(sponsorModalOpen, () => setSponsorModalOpen(false), 40, 'admin-sponsorship-modal');
   useBackStep(addStudentOpen, () => setAddStudentOpen(false), 40, 'admin-add-student-modal');
   useBackStep(allotModalOpen, () => setAllotModalOpen(false), 40, 'admin-allot-offline-modal');
   useBackStep(editStudent !== null, () => setEditStudent(null), 40, 'admin-edit-student-modal');
@@ -274,6 +403,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   useBackStep(upiEditorOpen, () => setUpiEditorOpen(false), 40, 'admin-upi-modal');
   useBackStep(wifiEditorOpen, () => setWifiEditorOpen(false), 40, 'admin-wifi-modal');
   useBackStep(collectCashOpen, () => setCollectCashOpen(false), 40, 'admin-collect-cash-modal');
+  useBackStep(confirmRevenueResetOpen, () => setConfirmRevenueResetOpen(false), 40, 'admin-revenue-reset-modal');
+  useBackStep(cleanOldModalOpen, () => setCleanOldModalOpen(false), 40, 'admin-clean-old-modal');
   useBackStep(replyModal !== null, () => setReplyModal(null), 40, 'admin-reply-modal');
   useBackStep(confirmResetOpen, () => setConfirmResetOpen(false), 40, 'admin-reset-modal');
   useBackStep(adminPassModal, () => setAdminPassModal(false), 40, 'admin-password-modal');
@@ -305,6 +436,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const stats = data?.stats;
   const students = data?.students || [];
+  const deletedStudents = data?.deletedStudents || [];
   const registrationRequests = data?.registrationRequests || [];
   const payments = data?.payments || [];
   const complaints = data?.complaints || [];
@@ -541,21 +673,77 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const handleCreateShift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingShift) return;
+    setCreatingShift(true);
+    try {
+      await apiRequest('/api/admin/shifts', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: newShiftDraft.code.trim(),
+          name: newShiftDraft.name.trim(),
+          startTime: newShiftDraft.startTime.trim(),
+          endTime: newShiftDraft.endTime.trim(),
+          entryExitWindow: newShiftDraft.entryExitWindow.trim(),
+          fee1Month: Number(newShiftDraft.fee1Month) || 0,
+          fee2Month: newShiftDraft.fee2Month === '' ? null : Number(newShiftDraft.fee2Month),
+          fee3Month: newShiftDraft.fee3Month === '' ? null : Number(newShiftDraft.fee3Month),
+          enabled: newShiftDraft.enabled,
+        }),
+      });
+      setCreateShiftOpen(false);
+      setNewShiftDraft({
+        code: `SHIFT ${shifts.length + 2}`,
+        name: '',
+        startTime: '02:00 PM',
+        endTime: '08:00 PM',
+        entryExitWindow: '01:30 PM – 08:30 PM (±30 min)',
+        fee1Month: 500,
+        fee2Month: '',
+        fee3Month: '',
+        enabled: true,
+      });
+      showToast('ok', 'New library shift added and synced!');
+      await loadOverview();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not create shift.');
+    } finally {
+      setCreatingShift(false);
+    }
+  };
+
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await apiRequest<{ student: PublicUser; payment: PaymentRecord }>(
-        '/api/admin/students',
-        {
-          method: 'POST',
-          body: JSON.stringify(newSt),
-        }
-      );
+      const sh = shifts.find((s) => s.id === newSt.shiftId);
+      const expectedTotal = calculateShiftFee(sh, newSt.planDuration);
+      const res = await apiRequest<{
+        student: PublicUser;
+        payment: PaymentRecord;
+        credentials?: { studentLoginId: string; mobile: string; password: string };
+      }>('/api/admin/students', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...newSt,
+          totalFee: expectedTotal,
+          amount: Number(newSt.amount) || 0,
+          paymentDate: newSt.paymentDate || getTodayIstDate(),
+        }),
+      });
       setAddStudentOpen(false);
-      showToast('ok', 'Student added, seat allotted, and official receipt generated!');
+      showToast('ok', 'Student added, Login ID generated, seat allotted, and receipt issued!');
       await loadOverview();
       await loadSeatMap(seatShiftId);
-      if (res.payment) setReceiptPayment(res.payment);
+      setGeneratedCreds({
+        fullName: res.student.fullName,
+        studentLoginId:
+          res.credentials?.studentLoginId || res.student.studentLoginId || res.student.id,
+        mobile: res.credentials?.mobile || res.student.mobile,
+        password: res.credentials?.password || newSt.password || 'Student@123',
+        seatNumber: res.student.seatNumber,
+        payment: res.payment || null,
+      });
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Could not add student.');
     }
@@ -563,19 +751,314 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const handleCollectCash = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!cashForm.studentId) {
+      showToast('err', 'Please select a student first.');
+      return;
+    }
     try {
       const res = await apiRequest<{ payment: PaymentRecord }>('/api/admin/payments/cash', {
         method: 'POST',
-        body: JSON.stringify(cashForm),
+        body: JSON.stringify({
+          ...cashForm,
+          totalFee: Number(cashForm.totalFee) || Number(cashForm.amount) || 0,
+          amount: Number(cashForm.amount) || 0,
+          paymentDate: cashForm.paymentDate || getTodayIstDate(),
+        }),
       });
       setCollectCashOpen(false);
-      showToast('ok', 'Fee collected and official receipt generated!');
+      const dueMsg =
+        res.payment?.dueAmount && res.payment.dueAmount > 0
+          ? ` (Due ₹${res.payment.dueAmount} saved)`
+          : '';
+      showToast('ok', `Fee collected and official receipt generated!${dueMsg}`);
       await loadOverview();
       if (res.payment) setReceiptPayment(res.payment);
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Collection failed.');
     }
   };
+
+  const handleRevenueCounterAction = async (action: 'reset' | 'restore') => {
+    setResettingRevenue(true);
+    try {
+      await apiRequest('/api/admin/payments/reset-counters', {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      });
+      setConfirmRevenueResetOpen(false);
+      showToast(
+        'ok',
+        action === 'reset'
+          ? 'Revenue counters reset to ₹0. All previous monthly records remain safely archived below.'
+          : 'All-time revenue counters restored.'
+      );
+      await loadOverview();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not update revenue counters.');
+    } finally {
+      setResettingRevenue(false);
+    }
+  };
+
+  const enrichPaymentForPdf = useCallback(
+    (p: PaymentRecord, fallbackPhoto?: string | null): PaymentRecord => {
+      const st = students.find((s) => s.id === p.studentId);
+      const reg = registrationRequests.find((r) => r.studentId === p.studentId);
+      return {
+        ...p,
+        studentPhotoUrl: p.studentPhotoUrl || fallbackPhoto || st?.photoUrl || reg?.photoUrl || null,
+        hasAadhaarKyc:
+          p.hasAadhaarKyc ??
+          Boolean(
+            st?.aadhaarFrontUrl ||
+              st?.aadhaarBackUrl ||
+              st?.aadhaarUrl ||
+              st?.aadhaarNumber ||
+              reg?.aadhaarFrontUrl ||
+              reg?.aadhaarUrl ||
+              reg?.aadhaarNumber
+          ),
+        aadhaarNumber: p.aadhaarNumber || st?.aadhaarNumber || reg?.aadhaarNumber || null,
+        studentAddress:
+          (p.studentAddress || '').trim() ||
+          (st?.address || '').trim() ||
+          (reg?.address || '').trim() ||
+          null,
+      };
+    },
+    [students, registrationRequests]
+  );
+
+  const handleSendReceiptPdfWhatsApp = async (
+    p: PaymentRecord,
+    fallbackPhoto?: string | null
+  ) => {
+    if (sendingReceiptId) return;
+    setSendingReceiptId(p.id);
+    try {
+      const enriched = enrichPaymentForPdf(p, fallbackPhoto);
+      const result = await shareReceiptPdfToWhatsApp(enriched, settings, shifts, fallbackPhoto);
+      if (result === 'downloaded_and_whatsapp') {
+        showToast(
+          'ok',
+          'Named PDF receipt saved & WhatsApp opened — attach the PDF file to send.'
+        );
+      } else if (result === 'shared') {
+        showToast('ok', `Receipt PDF ready to send for ${p.studentName}.`);
+      } else {
+        showToast('err', 'Could not generate PDF receipt.');
+      }
+    } finally {
+      setSendingReceiptId(null);
+    }
+  };
+
+  const openCleanOldRecordsModal = async () => {
+    setCleanOldModalOpen(true);
+    setCleanOldPreview(null);
+    try {
+      const res = await apiRequest<{
+        days: number;
+        removedAttendance: number;
+        removedComplaints: number;
+        removedPayments: number;
+        removedRegistrations: number;
+        removedPasswordRequests: number;
+        removedAnnouncements: number;
+        removedSessions: number;
+        totalRemoved: number;
+      }>('/api/admin/maintenance/clean-old', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun: true, days: 60 }),
+      });
+      setCleanOldPreview(res);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Could not scan old records.');
+    }
+  };
+
+  const handleConfirmCleanOldRecords = async () => {
+    if (cleaningOld) return;
+    setCleaningOld(true);
+    try {
+      const res = await apiRequest<{
+        days: number;
+        removedAttendance: number;
+        removedComplaints: number;
+        removedPayments: number;
+        removedRegistrations: number;
+        removedPasswordRequests: number;
+        removedAnnouncements: number;
+        removedSessions: number;
+        totalRemoved: number;
+      }>('/api/admin/maintenance/clean-old', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun: false, days: 60 }),
+      });
+      setCleanOldModalOpen(false);
+      setCleanOldPreview(null);
+      if (res.totalRemoved === 0) {
+        showToast('ok', 'Database is already clean — no records older than 60 days were found.');
+      } else {
+        showToast(
+          'ok',
+          `Cleaned ${res.totalRemoved} old record(s): ${res.removedPayments} receipts, ${res.removedComplaints} complaints, ${res.removedAttendance} attendance logs. Student accounts remain safe.`
+        );
+      }
+      await loadOverview();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Cleanup failed.');
+    } finally {
+      setCleaningOld(false);
+    }
+  };
+
+  const openWorksheetModal = (period?: string) => {
+    setWorksheetInitialPeriod(period || monthlyRevenueArchive.currentKey || 'ALL');
+    setWorksheetModalOpen(true);
+  };
+
+  const getIstMonthKeyClient = useCallback((iso?: string | null): string => {
+    const dt = iso ? new Date(iso) : new Date();
+    if (Number.isNaN(dt.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(dt);
+  }, []);
+
+  const formatMonthKeyLabel = useCallback((monthKey: string): string => {
+    const [yStr, mStr] = monthKey.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (!y || !m) return monthKey;
+    const dt = new Date(Date.UTC(y, m - 1, 15));
+    return new Intl.DateTimeFormat('en-IN', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(dt);
+  }, []);
+
+  const monthlyRevenueArchive = useMemo(() => {
+    const currentKey = getIstMonthKeyClient();
+    const [curY, curM] = currentKey.split('-').map(Number);
+    const prevY = curM === 1 ? curY - 1 : curY;
+    const prevM = curM === 1 ? 12 : curM - 1;
+    const previousKey = `${prevY}-${String(prevM).padStart(2, '0')}`;
+
+    type MonthBucket = {
+      key: string;
+      label: string;
+      totalAmount: number;
+      cashAmount: number;
+      upiAmount: number;
+      confirmedCount: number;
+      pendingCount: number;
+      totalRecords: number;
+    };
+
+    const map = new Map<string, MonthBucket>();
+
+    const ensureBucket = (key: string): MonthBucket => {
+      let b = map.get(key);
+      if (!b) {
+        b = {
+          key,
+          label: formatMonthKeyLabel(key),
+          totalAmount: 0,
+          cashAmount: 0,
+          upiAmount: 0,
+          confirmedCount: 0,
+          pendingCount: 0,
+          totalRecords: 0,
+        };
+        map.set(key, b);
+      }
+      return b;
+    };
+
+    // Always include current month + past 11 months so admin can check any previous month
+    if (curY && curM) {
+      for (let i = 0; i < 12; i++) {
+        const totalMonths = curY * 12 + (curM - 1) - i;
+        const y = Math.floor(totalMonths / 12);
+        const m = (totalMonths % 12) + 1;
+        ensureBucket(`${y}-${String(m).padStart(2, '0')}`);
+      }
+    }
+
+    let allTotal = 0;
+    let allCash = 0;
+    let allUpi = 0;
+    let allConfirmed = 0;
+    let allPending = 0;
+
+    for (const p of payments) {
+      const key = getIstMonthKeyClient(p.confirmedAt || p.createdAt) || currentKey;
+      const bucket = ensureBucket(key);
+      bucket.totalRecords += 1;
+      if (p.status === 'CONFIRMED') {
+        bucket.totalAmount += p.amount;
+        bucket.confirmedCount += 1;
+        allTotal += p.amount;
+        allConfirmed += 1;
+        if (p.method === 'CASH') {
+          bucket.cashAmount += p.amount;
+          allCash += p.amount;
+        } else if (p.method === 'UPI') {
+          bucket.upiAmount += p.amount;
+          allUpi += p.amount;
+        }
+      } else if (p.status === 'PENDING') {
+        bucket.pendingCount += 1;
+        allPending += 1;
+      }
+    }
+
+    const months = Array.from(map.values()).sort((a, b) => b.key.localeCompare(a.key));
+    const monthsWithRecords = months.filter((m) => m.totalRecords > 0);
+
+    return {
+      currentKey,
+      previousKey,
+      months,
+      monthsWithRecords,
+      byKey: map,
+      allSummary: {
+        totalAmount: allTotal,
+        cashAmount: allCash,
+        upiAmount: allUpi,
+        confirmedCount: allConfirmed,
+        pendingCount: allPending,
+        totalRecords: payments.length,
+      },
+    };
+  }, [payments, getIstMonthKeyClient, formatMonthKeyLabel]);
+
+  const filteredPayments = useMemo(() => {
+    return payments.filter((p) => {
+      if (payMonthFilter !== 'ALL') {
+        const key = getIstMonthKeyClient(p.confirmedAt || p.createdAt);
+        if (key !== payMonthFilter) return false;
+      }
+      if (payFilter === 'CONFIRMED' && p.status !== 'CONFIRMED') return false;
+      if (payFilter === 'PENDING' && p.status !== 'PENDING') return false;
+      if (payFilter === 'CASH' && p.method !== 'CASH') return false;
+      if (payFilter === 'UPI' && p.method !== 'UPI') return false;
+      if (paySearch.trim()) {
+        const q = paySearch.toLowerCase();
+        return (
+          p.studentName.toLowerCase().includes(q) ||
+          p.mobile.includes(q) ||
+          p.receiptNo.toLowerCase().includes(q) ||
+          (p.utr || '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [payments, payMonthFilter, payFilter, paySearch, getIstMonthKeyClient]);
 
   const verifCounts = useMemo(
     () => ({
@@ -623,11 +1106,31 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }).length;
   }, [students]);
 
+  const inactiveStudents = useMemo(() => {
+    return students.filter((s) => {
+      const dLeft = getDaysRemaining(s.membershipExpiryDate);
+      return (
+        s.membershipStatus === 'EXPIRED' ||
+        s.membershipStatus === 'NONE' ||
+        s.membershipStatus === 'DECLINED' ||
+        (dLeft != null && dLeft < 0)
+      );
+    });
+  }, [students]);
+
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
       if (studentShiftFilter === 'DUE_SOON') {
         const dLeft = getDaysRemaining(s.membershipExpiryDate);
         if (dLeft == null || dLeft > 5) return false;
+      } else if (studentShiftFilter === 'INACTIVE') {
+        const dLeft = getDaysRemaining(s.membershipExpiryDate);
+        const isInactive =
+          s.membershipStatus === 'EXPIRED' ||
+          s.membershipStatus === 'NONE' ||
+          s.membershipStatus === 'DECLINED' ||
+          (dLeft != null && dLeft < 0);
+        if (!isInactive) return false;
       } else if (studentShiftFilter !== 'ALL' && s.shiftId !== studentShiftFilter) {
         return false;
       }
@@ -636,6 +1139,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         return (
           s.fullName.toLowerCase().includes(q) ||
           s.id.toLowerCase().includes(q) ||
+          (s.studentLoginId || '').toLowerCase().includes(q) ||
           s.mobile.includes(q) ||
           formatSeatCode(s.seatNumber).toLowerCase().includes(q) ||
           String(s.seatNumber || '').includes(q)
@@ -653,20 +1157,48 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       shiftName?: string | null;
       expiryDate?: string | null;
       daysLeft?: number | null;
+      membershipStatus?: string | null;
     }) => {
+      const libraryName = settings.libraryName || "Diya's Digital Library";
       const seatLabel = opts.seatNumber ? `Seat ${formatSeatCode(opts.seatNumber)}` : 'library seat';
       const shiftPart = opts.shiftName ? ` (${opts.shiftName})` : '';
-      const expDateLabel = opts.expiryDate ? formatDisplayDate(opts.expiryDate) : '';
+      const expDateLabel = opts.expiryDate ? formatFullDisplayDate(opts.expiryDate) : '';
+      const isExpired =
+        opts.membershipStatus === 'EXPIRED' || (opts.daysLeft != null && opts.daysLeft < 0);
 
       let msg = '';
-      if (opts.expiryDate && opts.daysLeft != null && opts.daysLeft < 0) {
-        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} ki validity ${expDateLabel} ko expire ho chuki hai (${Math.abs(opts.daysLeft)} din overdue). Kripya apni seat renew / book karein.`;
-      } else if (opts.expiryDate && opts.daysLeft === 0) {
-        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} aaj (${expDateLabel}) ko expire ho jayegi. Kripya apni seat renew / book karein.`;
+      if (isExpired) {
+        msg = [
+          `Hello ${opts.name},`,
+          `Your membership at ${libraryName} has expired.`,
+          `Your ${seatLabel}${shiftPart} membership is no longer active.`,
+          `To continue using our library facilities, please renew your membership or book a new seat.`,
+          `For any assistance, please contact the library administration.`,
+          `Thank you for being a part of ${libraryName}.`,
+        ].join('\n\n');
       } else if (opts.expiryDate) {
-        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Aapki ${seatLabel}${shiftPart} ${expDateLabel} ko expire ho jayegi${opts.daysLeft != null ? ` (${opts.daysLeft} din baad)` : ''}. Kripya apni seat renew / book karein.`;
+        const daysSuffix =
+          opts.daysLeft === 0
+            ? ' (today)'
+            : opts.daysLeft === 1
+            ? ' (in 1 day)'
+            : opts.daysLeft != null && opts.daysLeft > 1
+            ? ` (in ${opts.daysLeft} days)`
+            : '';
+        msg = [
+          `Hello ${opts.name},`,
+          `This is an official seat renewal reminder from ${libraryName}.`,
+          `Your ${seatLabel}${shiftPart} is scheduled to expire on ${expDateLabel}${daysSuffix}.`,
+          `Please renew your seat or make a new booking before the expiry date to ensure uninterrupted access to your study space.`,
+          `Thank you for choosing ${libraryName}.`,
+        ].join('\n\n');
       } else {
-        msg = `Namaste ${opts.name}, yeh ${settings.libraryName} ki taraf se seat reminder hai. Kripya apni library seat jaldi book / renew karein.`;
+        msg = [
+          `Hello ${opts.name},`,
+          `This is an official seat renewal reminder from ${libraryName}.`,
+          `Please renew your seat or make a new booking to ensure uninterrupted access to your study space.`,
+          `Thank you for choosing ${libraryName}.`,
+        ].join('\n\n');
       }
       return buildWhatsAppUrl(opts.mobile, msg);
     },
@@ -727,12 +1259,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   label: 'Password Requests',
                   badge: stats?.pendingPasswordRequests || 0,
                 },
-                { id: 'announcements', label: 'Announcements' },
+                { id: 'announcements', label: 'Announcements & Sponsor' },
                 { id: 'students', label: 'Students', badge: dueStudentsCount },
                 { id: 'seats', label: 'Seats' },
                 { id: 'shifts', label: 'Shifts' },
                 { id: 'payments', label: 'Payments' },
                 { id: 'complaints', label: 'Complaints', badge: stats?.pendingComplaints || 0 },
+                { id: 'terms', label: 'Terms & Conditions' },
+                { id: 'deleted', label: 'Deleted Students', badge: deletedStudents.length },
+                { id: 'settings', label: 'Library Settings' },
               ] as Array<{ id: AdminTab; label: string; badge?: number }>
             ).map((t) => {
               const active = tab === t.id;
@@ -1008,46 +1543,111 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               {/* Database Storage Monitor & Admin Session */}
               <div className="space-y-6">
                 <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-400 flex items-center justify-center">
-                        <Database className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="font-display text-base font-extrabold">
-                          Database Storage Monitor
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {stats.storageBackend === 'firestore'
-                            ? `Firebase Firestore (${stats.firebaseProjectId || 'Cloud'})`
-                            : 'Local Store'}{' '}
-                          · {(stats.storageBytes / 1024).toFixed(2)} KB used
-                        </p>
-                      </div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold">
-                      Healthy
-                    </span>
-                  </div>
+                  {(() => {
+                    const bytes = stats.storageBytes || 0;
+                    const quotaBytes = stats.storageQuotaBytes || 1024 * 1024 * 1024;
+                    const usageLabel =
+                      bytes >= 1024 * 1024
+                        ? `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+                        : `${(bytes / 1024).toFixed(2)} KB`;
+                    const quotaMb = Math.round(quotaBytes / (1024 * 1024));
+                    const pct = Math.min(100, (bytes / quotaBytes) * 100);
+                    const statusBadge =
+                      pct >= 80
+                        ? { label: 'High', cls: 'bg-red-50 text-[#D92D20] dark:bg-red-950/60 dark:text-red-300' }
+                        : pct >= 50
+                        ? { label: 'Moderate', cls: 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' }
+                        : { label: 'Healthy', cls: 'bg-[#EAF7EF] text-[#0B4F28] dark:bg-emerald-950/60 dark:text-emerald-300' };
+
+                    return (
+                      <>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-400 flex items-center justify-center shrink-0">
+                              <Database className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="font-display text-base font-extrabold">
+                                Database Storage Monitor
+                              </h3>
+                              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {stats.storageBackend === 'firestore'
+                                  ? `Firebase Firestore (${stats.firebaseProjectId || 'Cloud'})`
+                                  : 'Local Store'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={refreshingStorage}
+                              onClick={async () => {
+                                setRefreshingStorage(true);
+                                try {
+                                  await loadOverview();
+                                  showToast('ok', 'Live Firestore storage usage refreshed.');
+                                } finally {
+                                  setRefreshingStorage(false);
+                                }
+                              }}
+                              title="Refresh live Firestore storage usage"
+                              aria-label="Refresh live storage usage"
+                              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-[#0B4F28] hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${refreshingStorage ? 'animate-spin' : ''}`} />
+                            </button>
+                            <span className={`px-2.5 py-1 rounded-lg text-xs font-bold ${statusBadge.cls}`}>
+                              {statusBadge.label}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Live Real-Time Usage Meter */}
+                        <div className="rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-[#DCE8DF] dark:border-slate-700/80 p-3.5 space-y-2">
+                          <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                            <p className="font-mono-num text-sm font-extrabold text-slate-900 dark:text-white">
+                              {usageLabel}{' '}
+                              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                / {quotaMb} MB Free Tier
+                              </span>
+                            </p>
+                            <span className="font-mono-num text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400">
+                              {stats.storageDocCount != null ? `${stats.storageDocCount} live docs · ` : ''}
+                              {pct < 0.01 && bytes > 0 ? '<0.01%' : `${pct.toFixed(2)}%`}
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${
+                                pct >= 80 ? 'bg-[#D92D20]' : pct >= 50 ? 'bg-amber-500' : 'bg-[#0B4F28]'
+                              }`}
+                              style={{ width: `${Math.max(bytes > 0 ? 2 : 0, pct)}%` }}
+                            />
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Real-time calculation including Firestore documents, metadata &amp; index overhead.
+                          </p>
+                        </div>
+                      </>
+                    );
+                  })()}
 
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Clean resolved complaints older than 60 days, or reset the database to a fresh slate for a new session.
+                    Download Monthly Worksheets for offline backup, clean 60+ day old receipts, complaints &amp; logs to free database space (student accounts &amp; logins stay 100% safe), or reset the database.
                   </p>
 
                   <div className="space-y-2.5">
                     <button
                       type="button"
-                      onClick={async () => {
-                        const res = await apiRequest<{ removedComplaints: number }>(
-                          '/api/admin/maintenance/clean-old',
-                          { method: 'POST' }
-                        );
-                        showToast(
-                          'ok',
-                          `Cleaned ${res.removedComplaints} old resolved complaint(s).`
-                        );
-                        await loadOverview();
-                      }}
+                      onClick={() => openWorksheetModal(monthlyRevenueArchive.currentKey)}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-4 h-4" />
+                      Monthly Worksheet &amp; Bulk Print (PDF / Excel)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openCleanOldRecordsModal()}
                       className="w-full py-2.5 px-4 rounded-xl border border-[#DCE8DF] dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400" />
@@ -1523,14 +2123,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             onClick={async () => {
                               setDownloadingRegId(reg.id);
                               try {
-                                const ok = await downloadReceiptPng(
-                                  receiptForCard,
+                                const res = await downloadReceiptPdf(
+                                  enrichPaymentForPdf(receiptForCard, reg.photoUrl),
                                   settings,
                                   shifts,
                                   reg.photoUrl
                                 );
-                                if (ok) {
-                                  showToast('ok', `Receipt ${receiptForCard.receiptNo} downloaded!`);
+                                if (res.ok) {
+                                  showToast('ok', `Receipt PDF downloaded: ${res.fileName || receiptForCard.receiptNo}`);
                                 }
                               } finally {
                                 setDownloadingRegId(null);
@@ -1539,7 +2139,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             className="py-2.5 px-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                           >
                             <Download className="w-4 h-4" />
-                            {downloadingRegId === reg.id ? 'Preparing...' : 'Download Receipt'}
+                            {downloadingRegId === reg.id ? 'Creating PDF...' : 'Download PDF'}
                           </button>
                         </div>
                       )}
@@ -1686,87 +2286,261 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           </div>
         )}
 
-        {/* 4. ANNOUNCEMENTS */}
-        {tab === 'announcements' && (
-          <div className="space-y-5 animate-view-enter">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-2xl font-extrabold">Library Announcements</h2>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  {announcements.length} active announcement(s) broadcasted to all Student Home screens
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAnnModalOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                New Notice
-              </button>
-            </div>
+        {/* 4. ANNOUNCEMENTS & SPONSORSHIP POP-UPS */}
+        {tab === 'announcements' && (() => {
+          const sponsorshipItems = announcements.filter((a) => a.kind === 'sponsorship');
+          const noticeItems = announcements.filter((a) => a.kind !== 'sponsorship');
+          const visibleAnnouncements =
+            annSubFilter === 'sponsorships'
+              ? sponsorshipItems
+              : annSubFilter === 'notices'
+              ? noticeItems
+              : announcements;
+          const nowMs = Date.now();
 
-            {announcements.length === 0 ? (
-              <div className="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-3">
-                <Megaphone className="w-10 h-10 text-[#0B4F28] mx-auto" />
-                <p className="font-bold">No announcements published</p>
-                <button
-                  type="button"
-                  onClick={() => setAnnModalOpen(true)}
-                  className="px-5 py-2.5 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
-                >
-                  + Create First Notice
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {announcements.map((a) => (
-                  <div
-                    key={a.id}
-                    className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 flex flex-col justify-between gap-3"
+          return (
+            <div className="space-y-5 animate-view-enter">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl font-extrabold">
+                    Announcements &amp; Sponsorship Pop-ups
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                    {sponsorshipItems.length} app-wide sponsorship/offer pop-up(s) · {noticeItems.length} library student notice(s)
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSponsorModalOpen(true)}
+                    className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shadow-xs cursor-pointer"
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-0.5 rounded-md bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-[11px] font-bold">
-                            {a.category}
-                          </span>
-                          {a.durationLabel && (
-                            <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
-                              {a.durationLabel}
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-xs text-slate-400">{formatDisplayDate(a.createdAt)}</span>
-                      </div>
-                      <h3 className="font-bold text-base mt-2">{a.title}</h3>
-                      <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">{a.message}</p>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {a.expiresAt
-                          ? `Auto-removes: ${formatDisplayDate(a.expiresAt)} · ${formatIstTime(a.expiresAt)}`
-                          : 'Active until deleted'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiRequest(`/api/admin/announcements/${a.id}`, { method: 'DELETE' });
-                          showToast('ok', 'Announcement deleted.');
-                          await loadOverview();
-                        }}
-                        className="text-xs font-bold text-[#D92D20] inline-flex items-center gap-1 hover:underline cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
-                      </button>
-                    </div>
-                  </div>
+                    <Sparkles className="w-4 h-4" />
+                    New Sponsorship / Offer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnModalOpen(true)}
+                    className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    New Notice
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800">
+                {(
+                  [
+                    { id: 'all', label: `All (${announcements.length})` },
+                    { id: 'sponsorships', label: `Sponsorship Pop-ups (${sponsorshipItems.length})` },
+                    { id: 'notices', label: `Library Notices (${noticeItems.length})` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setAnnSubFilter(item.id)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      annSubFilter === item.id
+                        ? 'bg-[#0B4F28] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
                 ))}
               </div>
-            )}
-          </div>
-        )}
+
+              {visibleAnnouncements.length === 0 ? (
+                <div className="p-10 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center space-y-3">
+                  {annSubFilter === 'sponsorships' ? (
+                    <Sparkles className="w-10 h-10 text-amber-600 mx-auto" />
+                  ) : (
+                    <Megaphone className="w-10 h-10 text-[#0B4F28] mx-auto" />
+                  )}
+                  <p className="font-bold">
+                    {annSubFilter === 'sponsorships'
+                      ? 'No sponsorship or offer pop-ups scheduled'
+                      : annSubFilter === 'notices'
+                      ? 'No library notices published'
+                      : 'No announcements or sponsorships published'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                    Publish an app-wide Sponsorship / Offer Pop-up with an image and schedule to display it on every user screen (Library, Cyber Cafe &amp; Samrat Ashok Club).
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setSponsorModalOpen(true)}
+                      className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Publish Sponsorship / Offer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnnModalOpen(true)}
+                      className="px-5 py-2.5 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
+                    >
+                      + Create Library Notice
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {visibleAnnouncements.map((a) => {
+                    const isSponsor = a.kind === 'sponsorship';
+                    const startMs = a.startsAt ? Date.parse(a.startsAt) : 0;
+                    const endMs = a.expiresAt ? Date.parse(a.expiresAt) : Infinity;
+                    const isScheduled = Boolean(a.startsAt && Number.isFinite(startMs) && startMs > nowMs);
+                    const isExpired = Boolean(a.expiresAt && Number.isFinite(endMs) && endMs <= nowMs);
+
+                    return (
+                      <div
+                        key={a.id}
+                        className={`rounded-2xl bg-white dark:bg-slate-900 border p-5 flex flex-col justify-between gap-3 ${
+                          isSponsor
+                            ? 'border-amber-200/90 dark:border-amber-900/60'
+                            : 'border-[#DCE8DF] dark:border-slate-800'
+                        }`}
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {isSponsor ? (
+                                <span className="px-2.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[11px] font-bold inline-flex items-center gap-1">
+                                  <Sparkles className="w-3 h-3" />
+                                  {a.category} · App-Wide
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-0.5 rounded-md bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-[11px] font-bold">
+                                  {a.category}
+                                </span>
+                              )}
+                              {isSponsor && (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${
+                                    isExpired
+                                      ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                      : isScheduled
+                                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {isExpired ? 'EXPIRED' : isScheduled ? 'SCHEDULED' : 'LIVE NOW'}
+                                </span>
+                              )}
+                              {a.durationLabel && (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                  {a.durationLabel}
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-xs text-slate-400">
+                              {formatDisplayDate(a.createdAt)}
+                            </span>
+                          </div>
+
+                          {a.imageUrl && (
+                            <div className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+                              <img
+                                src={a.imageUrl}
+                                alt={a.title || 'Sponsorship banner'}
+                                className="w-full max-h-44 object-contain block"
+                              />
+                            </div>
+                          )}
+
+                          {a.title && <h3 className="font-bold text-base">{a.title}</h3>}
+                          {a.message && (
+                            <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-line">
+                              {a.message}
+                            </p>
+                          )}
+
+                          {a.attachmentUrl && (
+                            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Paperclip className="w-3.5 h-3.5 text-[#0B4F28] shrink-0" />
+                                <span className="text-xs font-semibold truncate">
+                                  {a.attachmentName || 'Notice Attachment'}
+                                </span>
+                              </div>
+                              <a
+                                href={a.attachmentUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="px-2.5 py-1 rounded-lg bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-[11px] font-bold shrink-0"
+                              >
+                                Open / Download
+                              </a>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex-wrap">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                            {a.startsAt && (
+                              <p>
+                                Starts: {formatDisplayDate(a.startsAt)} · {formatIstTime(a.startsAt)}
+                              </p>
+                            )}
+                            <p>
+                              {a.expiresAt
+                                ? `Auto-removes: ${formatDisplayDate(a.expiresAt)} · ${formatIstTime(a.expiresAt)}`
+                                : 'Active until deleted'}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextPub = a.published === false;
+                                await apiRequest(`/api/admin/announcements/${a.id}`, {
+                                  method: 'PATCH',
+                                  body: JSON.stringify({ published: nextPub }),
+                                });
+                                showToast(
+                                  'ok',
+                                  nextPub ? 'Announcement published.' : 'Announcement unpublished (hidden from students).'
+                                );
+                                await loadOverview();
+                              }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                a.published === false
+                                  ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300'
+                              }`}
+                            >
+                              {a.published === false ? 'Unpublished · Publish' : 'Published · Hide'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await apiRequest(`/api/admin/announcements/${a.id}`, { method: 'DELETE' });
+                                showToast(
+                                  'ok',
+                                  isSponsor ? 'Sponsorship pop-up deleted.' : 'Announcement deleted.'
+                                );
+                                await loadOverview();
+                              }}
+                              className="text-xs font-bold text-[#D92D20] inline-flex items-center gap-1 hover:underline cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* 5. STUDENTS DIRECTORY */}
         {tab === 'students' && (
@@ -1781,6 +2555,39 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => {
+                    downloadStudentsCsv(
+                      students,
+                      shifts,
+                      `registered-students-${getTodayIstDate()}.csv`
+                    );
+                    showToast('ok', `Downloaded ${students.length} registered student record(s).`);
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Bulk Download All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadStudentsCsv(
+                      inactiveStudents,
+                      shifts,
+                      `inactive-students-${getTodayIstDate()}.csv`
+                    );
+                    showToast(
+                      'ok',
+                      `Downloaded ${inactiveStudents.length} inactive student record(s).`
+                    );
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Bulk Inactive ({inactiveStudents.length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => openAllotOfflineModal()}
                   className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
@@ -1789,7 +2596,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAddStudentOpen(true)}
+                  onClick={() => {
+                    const sh = shifts.find((s) => s.enabled !== false) || shifts[0];
+                    setNewSt((prev) => ({
+                      ...prev,
+                      shiftId: sh?.id || prev.shiftId,
+                      paymentDate: getTodayIstDate(),
+                      amount: calculateShiftFee(sh, prev.planDuration),
+                    }));
+                    setAddStudentOpen(true);
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -1804,7 +2620,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 type="text"
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Search by name, ID, mobile, or seat number..."
+                placeholder="Search by name, Login ID, mobile, or seat number..."
                 className="w-full pl-10 pr-4 py-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm"
               />
             </div>
@@ -1832,6 +2648,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 }`}
               >
                 Due / Expiring Soon ({dueStudentsCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStudentShiftFilter('INACTIVE')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                  studentShiftFilter === 'INACTIVE'
+                    ? 'bg-red-600 text-white'
+                    : 'bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                }`}
+              >
+                Inactive ({inactiveStudents.length})
               </button>
               {shifts.map((sh) => (
                 <button
@@ -1862,6 +2689,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   shiftName: stShift?.name,
                   expiryDate: st.membershipExpiryDate,
                   daysLeft: dLeft,
+                  membershipStatus: st.membershipStatus,
                 });
                 return (
                   <div
@@ -1888,8 +2716,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             {st.fullName}
                           </h3>
                           <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400 truncate">
-                            ID: {st.id} · +91 {st.mobile}
+                            Login: {st.studentLoginId || st.id} · +91 {st.mobile}
                           </p>
+                          {Number(st.dueAmount || 0) > 0 && (
+                            <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-[10px] font-extrabold font-mono-num">
+                              Due Fee: ₹{st.dueAmount}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -1912,9 +2745,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         </a>
                         <button
                           type="button"
-                          onClick={() => setEditStudent(st)}
+                          onClick={() => {
+                            setEditStudent(st);
+                            setEditStudentNewPassword('');
+                          }}
                           className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                          title="Edit"
+                          title="Edit / Reset Password"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -2011,22 +2847,37 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           );
                           if (!latestPay) return null;
                           return (
-                            <button
-                              type="button"
-                              onClick={() => setReceiptPayment(latestPay)}
-                              className="px-3 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-[#D5EFE0] cursor-pointer"
-                            >
-                              <Receipt className="w-3.5 h-3.5" />
-                              Receipt
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setReceiptPayment(latestPay)}
+                                className="px-3 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-[#D5EFE0] cursor-pointer"
+                              >
+                                <Receipt className="w-3.5 h-3.5" />
+                                Receipt
+                              </button>
+                              <button
+                                type="button"
+                                disabled={sendingReceiptId === latestPay.id}
+                                onClick={() => void handleSendReceiptPdfWhatsApp(latestPay, st.photoUrl)}
+                                className="px-3 py-1.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                              >
+                                {sendingReceiptId === latestPay.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Download className="w-3.5 h-3.5" />
+                                )}
+                                {sendingReceiptId === latestPay.id ? 'PDF...' : 'Send PDF'}
+                              </button>
+                            </>
                           );
                         })()}
                         <button
                           type="button"
-                          onClick={async () => {
-                            await apiRequest(`/api/admin/students/${st.id}`, { method: 'DELETE' });
-                            showToast('ok', `Removed ${st.fullName}`);
-                            await loadOverview();
+                          onClick={() => {
+                            setDeleteStudentTarget(st);
+                            setDeleteBackupDone(false);
+                            setDeleteConfirmed(false);
                           }}
                           className="px-3 py-1.5 rounded-xl border border-red-200 text-[#D92D20] font-bold inline-flex items-center gap-1 hover:bg-red-50 cursor-pointer"
                         >
@@ -2047,10 +2898,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           <div className="space-y-5 animate-view-enter">
             <div>
               <h2 className="font-display text-2xl font-extrabold">
-                Seat Management & Shifts (80 Seats / Shift)
+                Seat Management &amp; Shifts (80 Seats / Shift)
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                Girls: S1–S12, S23–S36 · Admin Reserved: S13–S22, S37–S40 · Boys: S41–S80. Tap any seat to inspect, allot offline, vacate, or lock.
+                {formatSeatAllocationLine(settings)}. Tap any seat to inspect, allot, reserve, lock, unlock, or vacate.
               </p>
             </div>
 
@@ -2074,7 +2925,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         active ? 'text-emerald-200' : 'text-[#0B4F28] dark:text-emerald-400'
                       }`}
                     >
-                      ₹{s.fee1Month}/mo
+                      ₹{s.fee1Month}/mo{s.enabled === false ? ' · Disabled' : ''}
                     </p>
                   </button>
                 );
@@ -2084,69 +2935,145 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <SeatGrid
               seats={seatMap}
               isAdmin={true}
+              settings={settings}
               onSelectSeat={(seat) => setInspectSeat(seat)}
             />
           </div>
         )}
 
-        {/* 7. SHIFTS & FEE PLANS (Real-Time Editability) */}
+        {/* 7. SHIFTS & FEE PLANS (Real-Time Editability + Add/Enable/Delete) */}
         {tab === 'shifts' && (
           <div className="space-y-5 animate-view-enter">
-            <div>
-              <h2 className="font-display text-2xl font-extrabold">Library Shifts & Fee Plans</h2>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                Edit shift names, timings, entry/exit windows, 1-month fees, and 3-month fees. Changes sync in real time across the Student App.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-2xl font-extrabold">Library Shifts &amp; Fee Plans</h2>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  Edit shift names, timings, entry/exit windows, and fees. Add new shifts, disable shifts, or remove unused shifts.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewShiftDraft((prev) => ({ ...prev, code: `SHIFT ${shifts.length + 1}` }));
+                  setCreateShiftOpen(true);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer self-start"
+              >
+                <Plus className="w-4 h-4" />
+                Add New Shift
+              </button>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {shifts.map((sh) => (
-                <div
-                  key={sh.id}
-                  className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 flex items-center justify-between gap-4 shadow-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2.5 py-0.5 rounded-md bg-[#0B4F28] text-white text-[11px] font-bold">
-                        {sh.code}
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-md bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold truncate">
-                        {sh.name}
-                      </span>
+              {shifts.map((sh) => {
+                const shiftStudentsCount = students.filter((st) => st.shiftId === sh.id).length;
+                const isEnabled = sh.enabled !== false;
+                return (
+                  <div
+                    key={sh.id}
+                    className={`rounded-3xl bg-white dark:bg-slate-900 border p-5 flex items-center justify-between gap-4 shadow-xs ${
+                      isEnabled
+                        ? 'border-[#DCE8DF] dark:border-slate-800'
+                        : 'border-slate-300 dark:border-slate-700 opacity-75'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#0B4F28] text-white text-[11px] font-bold">
+                          {sh.code}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold truncate">
+                          {sh.name}
+                        </span>
+                        {!isEnabled && (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                            DISABLED
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-num text-sm font-bold text-slate-900 dark:text-white mt-2.5 flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-slate-400" />
+                        {sh.startTime} – {sh.endTime}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        Window: {sh.entryExitWindow}
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {shiftStudentsCount} student(s) assigned
+                      </p>
                     </div>
-                    <p className="font-mono-num text-sm font-bold text-slate-900 dark:text-white mt-2.5 flex items-center gap-1.5">
-                      <Clock className="w-4 h-4 text-slate-400" />
-                      {sh.startTime} – {sh.endTime}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Window: {sh.entryExitWindow}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="text-right">
-                      <p className="font-mono-num text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400">
-                        ₹{sh.fee1Month}
-                      </p>
-                      <p className="text-[11px] text-slate-500">1 Month</p>
-                      <p className="font-mono-num text-xs font-semibold text-slate-600 dark:text-slate-400 mt-1">
-                        ₹{(sh.fee1Month * 2).toLocaleString('en-IN')} (2 Mo)
-                      </p>
-                      <p className="font-mono-num text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
-                        ₹{calculateShiftFee(sh, 3).toLocaleString('en-IN')} (3 Mo)
-                      </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right mr-1">
+                        <p className="font-mono-num text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400">
+                          ₹{sh.fee1Month}
+                        </p>
+                        <p className="text-[11px] text-slate-500">1 Month</p>
+                        <p className="font-mono-num text-xs font-semibold text-slate-600 dark:text-slate-400 mt-1">
+                          ₹{calculateShiftFee(sh, 2).toLocaleString('en-IN')} (2 Mo)
+                        </p>
+                        <p className="font-mono-num text-xs font-bold text-slate-700 dark:text-slate-300 mt-0.5">
+                          ₹{calculateShiftFee(sh, 3).toLocaleString('en-IN')} (3 Mo)
+                        </p>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setEditingShift({ ...sh })}
+                          className="p-2 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#D5EFE0] cursor-pointer"
+                          title={`Edit ${sh.name}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiRequest(`/api/admin/shifts/${sh.id}`, {
+                                method: 'PUT',
+                                body: JSON.stringify({ ...sh, enabled: !isEnabled }),
+                              });
+                              showToast(
+                                'ok',
+                                !isEnabled ? `${sh.name} enabled.` : `${sh.name} disabled for new admissions.`
+                              );
+                              await loadOverview();
+                            } catch (err) {
+                              showToast('err', err instanceof Error ? err.message : 'Failed to toggle shift.');
+                            }
+                          }}
+                          className={`p-2 rounded-xl cursor-pointer ${
+                            isEnabled
+                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                              : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                          title={isEnabled ? 'Disable Shift' : 'Enable Shift'}
+                        >
+                          <Power className="w-4 h-4" />
+                        </button>
+                        {shiftStudentsCount === 0 && shifts.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiRequest(`/api/admin/shifts/${sh.id}`, { method: 'DELETE' });
+                                showToast('ok', `Deleted unused shift ${sh.name}.`);
+                                await loadOverview();
+                              } catch (err) {
+                                showToast('err', err instanceof Error ? err.message : 'Could not delete shift.');
+                              }
+                            }}
+                            className="p-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#D92D20] cursor-pointer"
+                            title="Delete Unused Shift"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingShift({ ...sh })}
-                      className="p-2.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#D5EFE0] cursor-pointer"
-                      aria-label={`Edit ${sh.name}`}
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -2194,7 +3121,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         )}
 
         {/* 9. PAYMENTS & SETTINGS */}
-        {tab === 'payments' && (
+        {tab === 'payments' && (() => {
+          const activeMonthBucket =
+            payMonthFilter === 'ALL'
+              ? null
+              : monthlyRevenueArchive.byKey.get(payMonthFilter) || null;
+          const activeSummary = activeMonthBucket || monthlyRevenueArchive.allSummary;
+          const activeMonthHeading =
+            payMonthFilter === 'ALL'
+              ? 'All Months Combined'
+              : activeMonthBucket?.label || formatMonthKeyLabel(payMonthFilter);
+
+          return (
           <div className="space-y-6 animate-view-enter">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2202,37 +3140,86 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                   Total Collected: ₹{(stats?.totalRevenue || 0).toLocaleString('en-IN')} · {payments.length} records
                 </p>
+                {settings.revenueResetAt && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 flex items-center gap-2 flex-wrap">
+                    <span>
+                      Counters reset on {formatDisplayDate(settings.revenueResetAt)} · {formatIstTime(settings.revenueResetAt)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resettingRevenue}
+                      onClick={() => handleRevenueCounterAction('restore')}
+                      className="underline font-bold hover:text-amber-900 dark:hover:text-amber-200 cursor-pointer disabled:opacity-50"
+                    >
+                      Restore Full Totals
+                    </button>
+                  </p>
+                )}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const firstSt = students[0];
-                  const sh = shifts.find((s) => s.id === (firstSt?.shiftId || shifts[0]?.id)) || shifts[0];
-                  setCashForm({
-                    studentId: firstSt?.id || '',
-                    shiftId: sh?.id || 'shift_1',
-                    planDuration: 1,
-                    seatNumber: firstSt?.seatNumber || (firstSt?.gender === 'Female' ? 1 : 41),
-                    amount: sh?.fee1Month || 500,
-                    method: 'CASH',
-                  });
-                  setCollectCashOpen(true);
-                }}
-                className="self-start sm:self-auto px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                Collect Cash
-              </button>
+              <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstSt = students[0];
+                    const sh = shifts.find((s) => s.id === (firstSt?.shiftId || shifts[0]?.id)) || shifts[0];
+                    setCashForm({
+                      studentId: firstSt?.id || '',
+                      shiftId: sh?.id || 'shift_1',
+                      planDuration: 1,
+                      seatNumber: firstSt?.seatNumber || (firstSt?.gender === 'Female' ? 1 : 41),
+                      totalFee: sh?.fee1Month || 500,
+                      amount: sh?.fee1Month || 500,
+                      method: 'CASH',
+                      paymentDate: new Date().toISOString().slice(0, 10),
+                    });
+                    setCollectCashOpen(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Collect Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWorksheetModal(payMonthFilter === 'ALL' ? monthlyRevenueArchive.currentKey : payMonthFilter)}
+                  className="px-3.5 py-2.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 border border-[#C7E4D1] dark:border-emerald-800 hover:bg-[#D7F0E0] text-[#0B4F28] dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Bulk Worksheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRevenueResetOpen(true)}
+                  title="Reset Revenue Counters (This Month, Previous Month, Cash & UPI) to ₹0"
+                  aria-label="Reset revenue counters"
+                  className="w-10 h-10 rounded-full bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-700 hover:bg-red-50 dark:hover:bg-red-950/40 hover:border-red-300 dark:hover:border-red-800 text-slate-600 dark:text-slate-300 hover:text-[#D92D20] flex items-center justify-center shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Monthly Revenue Breakdown */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4">
-                <p className="text-xs text-slate-500">Previous Month</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setPayMonthFilter(monthlyRevenueArchive.previousKey);
+                  document.getElementById('monthly-revenue-archive')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="text-left rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 hover:border-[#0B4F28]/50 p-4 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500">Previous Month</p>
+                  <span className="text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 flex items-center gap-1">
+                    <History className="w-3 h-3" />
+                    History
+                  </span>
+                </div>
                 <p className="font-mono-num text-2xl font-extrabold mt-1">
                   ₹{(stats?.previousMonthRevenue || 0).toLocaleString('en-IN')}
                 </p>
-              </div>
+              </button>
               <div className="rounded-2xl bg-white dark:bg-slate-900 border-2 border-[#0B4F28] p-4">
                 <p className="text-xs font-semibold text-[#0B4F28] dark:text-emerald-400">This Month</p>
                 <p className="font-mono-num text-2xl font-extrabold text-[#0B4F28] dark:text-emerald-400 mt-1">
@@ -2250,30 +3237,206 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </div>
             </div>
 
+            {/* Monthly Records Archive (Every Previous Month) */}
+            <div
+              id="monthly-revenue-archive"
+              className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base sm:text-lg font-extrabold flex items-center gap-2">
+                    <Calendar className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
+                    Monthly Records & Previous Months
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Select any month to inspect its complete Cash, UPI & receipt history (unaffected by counter reset)
+                  </p>
+                </div>
+                <div className="w-full sm:w-64 shrink-0">
+                  <CustomSelect
+                    value={payMonthFilter}
+                    onChange={setPayMonthFilter}
+                    title="Select Month Record"
+                    searchable
+                    searchPlaceholder="Search month or year..."
+                    options={[
+                      {
+                        value: 'ALL',
+                        label: 'All Months (Complete Archive)',
+                        sublabel: `₹${monthlyRevenueArchive.allSummary.totalAmount.toLocaleString('en-IN')} · ${monthlyRevenueArchive.allSummary.totalRecords} record${monthlyRevenueArchive.allSummary.totalRecords === 1 ? '' : 's'}`,
+                      },
+                      ...monthlyRevenueArchive.months.map((m) => ({
+                        value: m.key,
+                        label:
+                          m.key === monthlyRevenueArchive.currentKey
+                            ? `${m.label} (This Month)`
+                            : m.key === monthlyRevenueArchive.previousKey
+                            ? `${m.label} (Previous Month)`
+                            : m.label,
+                        sublabel:
+                          m.totalRecords > 0
+                            ? `₹${m.totalAmount.toLocaleString('en-IN')} · Cash ₹${m.cashAmount.toLocaleString('en-IN')} · UPI ₹${m.upiAmount.toLocaleString('en-IN')} · ${m.totalRecords} rec`
+                            : '₹0 · No payments recorded',
+                        badge: m.totalRecords > 0 ? `₹${m.totalAmount.toLocaleString('en-IN')}` : undefined,
+                      })),
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {/* Selected Month Breakdown */}
+              <div className="rounded-xl bg-[#F4FBF6] dark:bg-emerald-950/25 border border-[#D4EBD9] dark:border-emerald-900/60 p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-[#0B4F28] dark:text-emerald-400">
+                    {activeMonthHeading}
+                  </p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      {activeSummary.confirmedCount} confirmed
+                      {activeSummary.pendingCount > 0 ? ` · ${activeSummary.pendingCount} pending` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openWorksheetModal(payMonthFilter)}
+                      className="px-2.5 py-1 rounded-lg bg-[#0B4F28] hover:bg-[#135D33] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3 h-3" />
+                      Download / Print Worksheet
+                    </button>
+                    {payMonthFilter !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setPayMonthFilter('ALL')}
+                        className="text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 underline cursor-pointer"
+                      >
+                        Show All
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-xl bg-white dark:bg-slate-900/90 border border-[#DCE8DF] dark:border-slate-800 p-2.5 sm:p-3">
+                    <p className="text-[11px] text-slate-500">Total</p>
+                    <p className="font-mono-num text-base sm:text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                      ₹{activeSummary.totalAmount.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white dark:bg-slate-900/90 border border-[#DCE8DF] dark:border-slate-800 p-2.5 sm:p-3">
+                    <p className="text-[11px] text-slate-500">Cash</p>
+                    <p className="font-mono-num text-base sm:text-lg font-extrabold text-slate-800 dark:text-slate-100 mt-0.5">
+                      ₹{activeSummary.cashAmount.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white dark:bg-slate-900/90 border border-[#DCE8DF] dark:border-slate-800 p-2.5 sm:p-3">
+                    <p className="text-[11px] text-slate-500">UPI</p>
+                    <p className="font-mono-num text-base sm:text-lg font-extrabold text-[#0B4F28] dark:text-emerald-400 mt-0.5">
+                      ₹{activeSummary.upiAmount.toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Month-by-Month Ledger Rows */}
+              {monthlyRevenueArchive.monthsWithRecords.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Recorded Months ({monthlyRevenueArchive.monthsWithRecords.length})
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {monthlyRevenueArchive.monthsWithRecords.map((m) => {
+                      const isSelected = payMonthFilter === m.key;
+                      return (
+                        <button
+                          key={m.key}
+                          type="button"
+                          onClick={() => setPayMonthFilter(isSelected ? 'ALL' : m.key)}
+                          className={`text-left rounded-xl px-3.5 py-2.5 border transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                            isSelected
+                              ? 'bg-[#0B4F28] text-white border-[#0B4F28]'
+                              : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 hover:border-[#0B4F28]/50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className={`text-xs font-bold truncate ${isSelected ? 'text-white' : 'text-slate-900 dark:text-white'}`}>
+                              {m.label}
+                            </p>
+                            <p className={`text-[11px] font-mono-num mt-0.5 ${isSelected ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                              Cash ₹{m.cashAmount.toLocaleString('en-IN')} · UPI ₹{m.upiAmount.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className={`font-mono-num text-sm font-extrabold ${isSelected ? 'text-white' : 'text-[#0B4F28] dark:text-emerald-400'}`}>
+                              ₹{m.totalAmount.toLocaleString('en-IN')}
+                            </p>
+                            <p className={`text-[10px] font-semibold ${isSelected ? 'text-emerald-100' : 'text-slate-500'}`}>
+                              {m.totalRecords} rec
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Active UPI Gateway + Library Wi-Fi Config */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/30 border border-[#C7E4D1] dark:border-emerald-900 p-5 flex items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0 flex-1 space-y-2">
                   <p className="text-xs font-bold uppercase tracking-wide text-[#0B4F28] dark:text-emerald-400">
-                    Active UPI Payment Gateway
+                    Active UPI Payment Gateway &amp; QR
                   </p>
-                  <p className="font-mono-num text-xl font-extrabold text-slate-900 dark:text-white mt-2">
+                  <p className="font-mono-num text-xl font-extrabold text-slate-900 dark:text-white break-all">
                     {settings.upiId}
                   </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                    Dynamic QR on student payment screens automatically encodes this UPI ID.
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Payee: {settings.upiPayeeName}
                   </p>
+                  {settings.paymentQrUrl ? (
+                    <div className="flex items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomImage({
+                            url: settings.paymentQrUrl!,
+                            title: 'Active Custom Payment QR',
+                            subtitle: `${settings.upiPayeeName} · ${settings.upiId}`,
+                          })
+                        }
+                        className="w-16 h-16 rounded-xl bg-white border border-[#C7E4D1] p-1 overflow-hidden shrink-0 shadow-xs cursor-pointer"
+                      >
+                        <img
+                          src={settings.paymentQrUrl}
+                          alt="Uploaded Payment QR"
+                          className="w-full h-full object-contain"
+                        />
+                      </button>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-snug">
+                        <strong className="text-[#0B4F28] dark:text-emerald-300">Custom Payment QR Active</strong> — Students see this uploaded QR image on the registration payment screen.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Auto-generated Dynamic QR encodes this UPI ID. Tap edit to change UPI ID or upload your own Payment QR image.
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setUpiDraft({ upiId: settings.upiId, upiPayeeName: settings.upiPayeeName });
+                    setUpiDraft({
+                      upiId: settings.upiId,
+                      upiPayeeName: settings.upiPayeeName,
+                      paymentQrUrl: settings.paymentQrUrl || null,
+                    });
                     setUpiEditorOpen(true);
                   }}
-                  className="p-2 rounded-xl bg-white dark:bg-slate-900 text-[#0B4F28] cursor-pointer"
-                  aria-label="Edit UPI ID"
+                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-[#C7E4D1] dark:border-emerald-800 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  aria-label="Edit UPI ID and Payment QR"
                 >
-                  <Edit3 className="w-4 h-4" />
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit / QR
                 </button>
               </div>
 
@@ -2306,6 +3469,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
             {/* Payment Ledger */}
             <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  Payment Ledger · {activeMonthHeading} ({filteredPayments.length} shown)
+                </p>
+                {payMonthFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setPayMonthFilter('ALL')}
+                    className="text-xs font-bold text-[#0B4F28] dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Clear Month Filter
+                  </button>
+                )}
+              </div>
               <div className="flex flex-col sm:flex-row gap-3">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -2335,25 +3512,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {payments
-                  .filter((p) => {
-                    if (payFilter === 'CONFIRMED' && p.status !== 'CONFIRMED') return false;
-                    if (payFilter === 'PENDING' && p.status !== 'PENDING') return false;
-                    if (payFilter === 'CASH' && p.method !== 'CASH') return false;
-                    if (payFilter === 'UPI' && p.method !== 'UPI') return false;
-                    if (paySearch.trim()) {
-                      const q = paySearch.toLowerCase();
-                      return (
-                        p.studentName.toLowerCase().includes(q) ||
-                        p.mobile.includes(q) ||
-                        p.receiptNo.toLowerCase().includes(q) ||
-                        (p.utr || '').toLowerCase().includes(q)
-                      );
-                    }
-                    return true;
-                  })
-                  .map((p) => (
+              {filteredPayments.length === 0 ? (
+                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-8 text-center space-y-2">
+                  <Receipt className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                    No payment records found for {activeMonthHeading}
+                  </p>
+                  {payMonthFilter !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setPayMonthFilter('ALL')}
+                      className="text-xs font-bold text-[#0B4F28] dark:text-emerald-400 underline cursor-pointer"
+                    >
+                      View all months
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {filteredPayments.map((p) => (
                     <div
                       key={p.id}
                       className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3"
@@ -2390,18 +3567,19 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           <Receipt className="w-3.5 h-3.5" />
                           Receipt
                         </button>
-                        <a
-                          href={buildWhatsAppUrl(
-                            p.mobile,
-                            `Receipt ${p.receiptNo} (${settings.libraryName}): Received ₹${p.amount} via ${p.method} for Seat ${formatSeatCode(p.seatNumber)} (${p.shiftName}).`
-                          )}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="py-2 px-3 rounded-xl bg-[#16A34A] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                        <button
+                          type="button"
+                          disabled={sendingReceiptId === p.id}
+                          onClick={() => void handleSendReceiptPdfWhatsApp(p)}
+                          className="py-2 px-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          WhatsApp
-                        </a>
+                          {sendingReceiptId === p.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <MessageCircle className="w-3.5 h-3.5" />
+                          )}
+                          {sendingReceiptId === p.id ? 'PDF...' : 'Send PDF'}
+                        </button>
                         <button
                           type="button"
                           onClick={async () => {
@@ -2417,10 +3595,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </div>
                     </div>
                   ))}
-              </div>
+                </div>
+              )}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* 10. COMPLAINTS */}
         {tab === 'complaints' && (
@@ -2534,6 +3714,26 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             )}
           </div>
         )}
+
+        {/* 11. TERMS & CONDITIONS (Editable) */}
+        {tab === 'terms' && (
+          <LibraryTermsTab settings={settings} onSaved={loadOverview} showToast={showToast} />
+        )}
+
+        {/* 12. DELETED STUDENTS RECYCLE BIN */}
+        {tab === 'deleted' && (
+          <DeletedStudentsTab
+            deletedStudents={deletedStudents}
+            shifts={shifts}
+            onRefresh={loadOverview}
+            showToast={showToast}
+          />
+        )}
+
+        {/* 13. LIBRARY SETTINGS (Seat Ranges, Visiting Card, Watermark, WhatsApp Groups, Social Links, Gallery) */}
+        {tab === 'settings' && (
+          <LibrarySettingsTab settings={settings} onSaved={loadOverview} showToast={showToast} />
+        )}
       </main>
 
       {/* --- MODALS --- */}
@@ -2578,7 +3778,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-extrabold">
-                Seat {formatSeatCode(inspectSeat.seatNumber)} ({getSeatSectionLabel(inspectSeat.seatNumber)})
+                Seat {formatSeatCode(inspectSeat.seatNumber)} (
+                {getSeatSectionLabel(inspectSeat.seatNumber, settings)})
               </h3>
               <button
                 type="button"
@@ -2610,6 +3811,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       shiftName: inspectSeat.occupantShiftName,
                       expiryDate: inspectSeat.occupantExpiry,
                       daysLeft: getDaysRemaining(inspectSeat.occupantExpiry ?? null),
+                      membershipStatus: inspectSeat.occupantStatus,
                     })}
                     target="_blank"
                     rel="noreferrer"
@@ -2640,8 +3842,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             ) : (
               <div className="space-y-3">
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                  Current status: <strong>{inspectSeat.status}</strong>
+                  Current status:{' '}
+                  <strong
+                    className={
+                      inspectSeat.status === 'RESERVED'
+                        ? 'text-purple-700 dark:text-purple-300'
+                        : inspectSeat.status === 'LOCKED'
+                        ? 'text-slate-700 dark:text-slate-200'
+                        : 'text-[#0B4F28] dark:text-emerald-400'
+                    }
+                  >
+                    {inspectSeat.status}
+                  </strong>
+                  {inspectSeat.lockReason ? ` — ${inspectSeat.lockReason}` : ''}
                 </p>
+
                 {inspectSeat.status === 'OPEN' && (
                   <button
                     type="button"
@@ -2656,39 +3871,82 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     Allot {formatSeatCode(inspectSeat.seatNumber)} to Registered User
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiRequest('/api/admin/seats/toggle-lock', {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        shiftId: seatShiftId,
-                        seatNumber: inspectSeat.seatNumber,
-                        locked: inspectSeat.status !== 'LOCKED',
-                        reason: 'Maintenance / Desk Reserved',
-                      }),
-                    });
-                    setInspectSeat(null);
-                    showToast(
-                      'ok',
-                      inspectSeat.status === 'LOCKED' ? 'Seat unlocked!' : 'Seat locked for maintenance.'
-                    );
-                    await loadSeatMap(seatShiftId);
-                  }}
-                  className="w-full py-3 rounded-xl bg-slate-800 dark:bg-slate-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {inspectSeat.status === 'LOCKED' ? (
-                    <>
-                      <Unlock className="w-4 h-4" />
-                      Unlock Seat (Make Available)
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="w-4 h-4" />
-                      Lock Seat (Maintenance)
-                    </>
-                  )}
-                </button>
+
+                {inspectSeat.status !== 'RESERVED' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest('/api/admin/seats/toggle-lock', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          shiftId: seatShiftId,
+                          seatNumber: inspectSeat.seatNumber,
+                          locked: true,
+                          lockType: 'RESERVED',
+                          reason: 'Admin Reserved Seat',
+                        }),
+                      });
+                      setInspectSeat(null);
+                      showToast('ok', `Seat ${formatSeatCode(inspectSeat.seatNumber)} marked RESERVED.`);
+                      await loadSeatMap(seatShiftId);
+                    }}
+                    className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <BookmarkCheck className="w-4 h-4" />
+                    Reserve Seat (Admin Reserved · Not Bookable by Students)
+                  </button>
+                )}
+
+                {inspectSeat.status !== 'LOCKED' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest('/api/admin/seats/toggle-lock', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          shiftId: seatShiftId,
+                          seatNumber: inspectSeat.seatNumber,
+                          locked: true,
+                          lockType: 'LOCKED',
+                          reason: 'Locked / Maintenance',
+                        }),
+                      });
+                      setInspectSeat(null);
+                      showToast('ok', `Seat ${formatSeatCode(inspectSeat.seatNumber)} locked.`);
+                      await loadSeatMap(seatShiftId);
+                    }}
+                    className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Lock className="w-4 h-4" />
+                    Lock Seat (Maintenance)
+                  </button>
+                )}
+
+                {(inspectSeat.status === 'LOCKED' || inspectSeat.status === 'RESERVED') && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiRequest('/api/admin/seats/toggle-lock', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          shiftId: seatShiftId,
+                          seatNumber: inspectSeat.seatNumber,
+                          locked: false,
+                        }),
+                      });
+                      setInspectSeat(null);
+                      showToast(
+                        'ok',
+                        `Seat ${formatSeatCode(inspectSeat.seatNumber)} unlocked & available!`
+                      );
+                      await loadSeatMap(seatShiftId);
+                    }}
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Unlock className="w-4 h-4" />
+                    Unlock / Unreserve Seat (Make Available)
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -2757,9 +4015,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold mb-1">1-Month Fee (₹)</label>
+                  <label className="block text-xs font-semibold mb-1">1-Mo Fee (₹)</label>
                   <input
                     type="number"
                     required
@@ -2768,199 +4026,586 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     onChange={(e) =>
                       setEditingShift({ ...editingShift, fee1Month: Number(e.target.value) })
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold mb-1">3-Month Fee (₹ Optional)</label>
+                  <label className="block text-xs font-semibold mb-1">2-Mo Fee (₹)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingShift.fee2Month ?? ''}
+                    placeholder="2x"
+                    onChange={(e) =>
+                      setEditingShift({
+                        ...editingShift,
+                        fee2Month: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">3-Mo Fee (₹)</label>
                   <input
                     type="number"
                     min={0}
                     value={editingShift.fee3Month ?? ''}
-                    placeholder="None"
+                    placeholder="3x"
                     onChange={(e) =>
                       setEditingShift({
                         ...editingShift,
                         fee3Month: e.target.value === '' ? null : Number(e.target.value),
                       })
                     }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={editingShift.enabled !== false}
+                  onChange={(e) => setEditingShift({ ...editingShift, enabled: e.target.checked })}
+                  className="accent-[#0B4F28]"
+                />
+                <span>Shift Enabled (visible in student admission form)</span>
+              </label>
+            </div>
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
+            >
+              Save &amp; Sync Immediately
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Create New Shift Modal */}
+      {createShiftOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <form
+            onSubmit={handleCreateShift}
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-extrabold">Add New Library Shift</h3>
+              <button
+                type="button"
+                onClick={() => setCreateShiftOpen(false)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Code *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newShiftDraft.code}
+                    onChange={(e) => setNewShiftDraft({ ...newShiftDraft, code: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold mb-1">Shift Name *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Late Evening Shift"
+                    value={newShiftDraft.name}
+                    onChange={(e) => setNewShiftDraft({ ...newShiftDraft, name: e.target.value })}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Start Time *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newShiftDraft.startTime}
+                    onChange={(e) =>
+                      setNewShiftDraft({ ...newShiftDraft, startTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">End Time *</label>
+                  <input
+                    type="text"
+                    required
+                    value={newShiftDraft.endTime}
+                    onChange={(e) =>
+                      setNewShiftDraft({ ...newShiftDraft, endTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Entry / Exit Buffer Window *</label>
+                <input
+                  type="text"
+                  required
+                  value={newShiftDraft.entryExitWindow}
+                  onChange={(e) =>
+                    setNewShiftDraft({ ...newShiftDraft, entryExitWindow: e.target.value })
+                  }
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">1-Mo Fee *</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={newShiftDraft.fee1Month}
+                    onChange={(e) =>
+                      setNewShiftDraft({ ...newShiftDraft, fee1Month: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">2-Mo Fee</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Auto"
+                    value={newShiftDraft.fee2Month}
+                    onChange={(e) =>
+                      setNewShiftDraft({ ...newShiftDraft, fee2Month: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">3-Mo Fee</label>
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Auto"
+                    value={newShiftDraft.fee3Month}
+                    onChange={(e) =>
+                      setNewShiftDraft({ ...newShiftDraft, fee3Month: e.target.value })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                   />
                 </div>
               </div>
             </div>
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
+              disabled={creatingShift}
+              className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
             >
-              Save & Sync Immediately
+              {creatingShift ? 'Creating Shift...' : 'Create Shift & Sync'}
             </button>
           </form>
         </div>
       )}
 
       {/* Add Student Modal */}
-      {addStudentOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade">
-          <form
-            onSubmit={handleAddStudent}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 my-6 animate-modal-pop"
-          >
+      {addStudentOpen && (() => {
+        const selShift = shifts.find((s) => s.id === newSt.shiftId);
+        const expectedFee = calculateShiftFee(selShift, newSt.planDuration);
+        const liveDue = Math.max(0, expectedFee - (Number(newSt.amount) || 0));
+        return (
+          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade">
+            <form
+              onSubmit={handleAddStudent}
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl border border-slate-200 dark:border-slate-800 my-6 animate-modal-pop max-h-[92vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-lg font-extrabold">Add Student (Desk Admission)</h3>
+                <button
+                  type="button"
+                  onClick={() => setAddStudentOpen(false)}
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Automatically generates a unique Student Login ID &amp; password so the student can log in to the User Panel.
+              </p>
+              <input
+                type="text"
+                required
+                placeholder="Full Name *"
+                value={newSt.fullName}
+                onChange={(e) => setNewSt({ ...newSt, fullName: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Father's Name *"
+                value={newSt.fatherName}
+                onChange={(e) => setNewSt({ ...newSt, fatherName: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                {(['Male', 'Female'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() =>
+                      setNewSt({ ...newSt, gender: g, seatNumber: g === 'Male' ? 41 : 1 })
+                    }
+                    className={`py-2 px-2 rounded-xl text-[11px] font-bold border ${
+                      newSt.gender === g
+                        ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
+                        : 'bg-[#F7FAF8] dark:bg-slate-800 border-slate-200'
+                    }`}
+                  >
+                    {g} ({g === 'Male' ? settings.boysSeatRanges || 'S41-S80' : settings.girlsSeatRanges || 'S1-S12, S23-S36'})
+                  </button>
+                ))}
+              </div>
+              <input
+                type="tel"
+                required
+                maxLength={10}
+                placeholder="10-Digit Mobile *"
+                value={newSt.mobile}
+                onChange={(e) => setNewSt({ ...newSt, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+              />
+              <input
+                type="email"
+                placeholder="Email / Gmail (Optional)"
+                value={newSt.email}
+                onChange={(e) => setNewSt({ ...newSt, email: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="Residential Address (Optional)"
+                value={newSt.address}
+                onChange={(e) => setNewSt({ ...newSt, address: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="Set Login Password (leave blank for auto-generated)"
+                value={newSt.password}
+                onChange={(e) => setNewSt({ ...newSt, password: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <CustomSelect
+                  title="Select Shift"
+                  value={newSt.shiftId}
+                  onChange={(val) => {
+                    const sh = shifts.find((s) => s.id === val);
+                    setNewSt({
+                      ...newSt,
+                      shiftId: val as ShiftId,
+                      amount: calculateShiftFee(sh, newSt.planDuration),
+                    });
+                  }}
+                  options={shifts
+                    .filter((s) => s.enabled !== false)
+                    .map((s) => ({
+                      value: s.id,
+                      label: s.name,
+                      sublabel: `${s.startTime} – ${s.endTime}`,
+                      badge: `₹${s.fee1Month}`,
+                    }))}
+                />
+                <CustomSelect
+                  title="Select Seat"
+                  searchable
+                  searchPlaceholder="Search seat (e.g. S44)..."
+                  value={String(newSt.seatNumber)}
+                  onChange={(val) => setNewSt({ ...newSt, seatNumber: Number(val) })}
+                  options={Array.from({ length: 80 }, (_, idx) => idx + 1)
+                    .filter(
+                      (n) =>
+                        isAdminReservedSeat(n, settings) ||
+                        (newSt.gender === 'Female'
+                          ? isGirlsPublicSeat(n, settings)
+                          : isBoysPublicSeat(n, settings))
+                    )
+                    .map((n) => ({
+                      value: String(n),
+                      label: `Seat ${formatSeatCode(n)}`,
+                      badge: getSeatSectionLabel(n, settings),
+                    }))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <CustomSelect
+                  title="Select Plan Duration"
+                  value={String(newSt.planDuration)}
+                  onChange={(val) => {
+                    const dur = Number(val) as 1 | 2 | 3;
+                    setNewSt({
+                      ...newSt,
+                      planDuration: dur,
+                      amount: calculateShiftFee(selShift, dur),
+                    });
+                  }}
+                  options={[
+                    { value: '1', label: '1 Month' },
+                    { value: '2', label: '2 Months' },
+                    { value: '3', label: '3 Months' },
+                  ]}
+                />
+                <CustomSelect
+                  title="Select Payment Method"
+                  value={newSt.paymentMethod}
+                  onChange={(val) => setNewSt({ ...newSt, paymentMethod: val as 'CASH' | 'UPI' })}
+                  options={[
+                    { value: 'CASH', label: 'Cash Paid' },
+                    { value: 'UPI', label: 'UPI Paid' },
+                  ]}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Payment Date</label>
+                  <input
+                    type="date"
+                    value={newSt.paymentDate}
+                    onChange={(e) => setNewSt({ ...newSt, paymentDate: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    Paid Now (Total ₹{expectedFee})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newSt.amount}
+                    onChange={(e) => setNewSt({ ...newSt, amount: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num font-bold"
+                  />
+                </div>
+              </div>
+              {liveDue > 0 && (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Auto-Calculated Due / Remaining Fee: ₹{liveDue} (saved to profile &amp; receipt)
+                </div>
+              )}
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
+              >
+                Confirm Admission &amp; Generate Login ID
+              </button>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Generated Offline Student Credentials Modal */}
+      {generatedCreds && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-[#BFE2CB] dark:border-emerald-900 animate-modal-pop">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold">Add Student (Desk Admission)</h3>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-[#0B4F28]" />
+                <h3 className="font-display text-lg font-extrabold">Student Login Created</h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setAddStudentOpen(false)}
+                onClick={() => setGeneratedCreds(null)}
                 className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <input
-              type="text"
-              required
-              placeholder="Full Name *"
-              value={newSt.fullName}
-              onChange={(e) => setNewSt({ ...newSt, fullName: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Father's Name *"
-              value={newSt.fatherName}
-              onChange={(e) => setNewSt({ ...newSt, fatherName: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              {(['Male', 'Female'] as const).map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() =>
-                    setNewSt({ ...newSt, gender: g, seatNumber: g === 'Male' ? 41 : 1 })
-                  }
-                  className={`py-2 rounded-xl text-xs font-bold border ${
-                    newSt.gender === g
-                      ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
-                      : 'bg-[#F7FAF8] dark:bg-slate-800 border-slate-200'
-                  }`}
-                >
-                  {g} ({g === 'Male' ? 'Boys S41–S80' : 'Girls S1–S12, S23–S36'})
-                </button>
-              ))}
-            </div>
-            <input
-              type="tel"
-              required
-              maxLength={10}
-              placeholder="10-Digit Mobile *"
-              value={newSt.mobile}
-              onChange={(e) => setNewSt({ ...newSt, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-            />
-            <input
-              type="email"
-              placeholder="Email / Gmail"
-              value={newSt.email}
-              onChange={(e) => setNewSt({ ...newSt, email: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-            <input
-              type="text"
-              placeholder="Residential Address (e.g. Bhaduara, Ghazipur)"
-              value={newSt.address}
-              onChange={(e) => setNewSt({ ...newSt, address: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-            <input
-              type="text"
-              placeholder="Password (default: Student@123)"
-              value={newSt.password}
-              onChange={(e) => setNewSt({ ...newSt, password: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={newSt.shiftId}
-                onChange={(e) => setNewSt({ ...newSt, shiftId: e.target.value as ShiftId })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
-              >
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={newSt.seatNumber}
-                onChange={(e) => setNewSt({ ...newSt, seatNumber: Number(e.target.value) })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs font-mono-num"
-              >
-                {Array.from({ length: 80 }, (_, idx) => idx + 1)
-                  .filter(
-                    (n) =>
-                      isAdminReservedSeat(n) ||
-                      (newSt.gender === 'Female' ? isGirlsPublicSeat(n) : isBoysPublicSeat(n))
-                  )
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {formatSeatCode(n)} ({getSeatSectionLabel(n)})
-                    </option>
-                  ))}
-              </select>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Share these login credentials with <strong>{generatedCreds.fullName}</strong> so they can sign in to the Digital Library Student Panel.
+            </p>
+            <div className="p-4 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800 border border-[#DCE8DF] dark:border-slate-700 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Student Login ID:</span>
+                <strong className="font-mono-num text-[#0B4F28] dark:text-emerald-400">
+                  {generatedCreds.studentLoginId}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Mobile (also works):</span>
+                <strong className="font-mono-num">+91 {generatedCreds.mobile}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Password:</span>
+                <strong className="font-mono-num text-amber-700 dark:text-amber-300">
+                  {generatedCreds.password}
+                </strong>
+              </div>
+              {generatedCreds.seatNumber && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Allotted Seat:</span>
+                  <strong className="font-mono-num">{formatSeatCode(generatedCreds.seatNumber)}</strong>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <select
-                value={newSt.planDuration}
-                onChange={(e) => setNewSt({ ...newSt, planDuration: Number(e.target.value) as 1 | 2 | 3 })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
+              <button
+                type="button"
+                onClick={() => {
+                  const text = `Diya's Digital Library Login\nName: ${generatedCreds.fullName}\nStudent Login ID: ${generatedCreds.studentLoginId}\nMobile: ${generatedCreds.mobile}\nPassword: ${generatedCreds.password}`;
+                  navigator.clipboard?.writeText(text).catch(() => undefined);
+                  showToast('ok', 'Login credentials copied!');
+                }}
+                className="py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <option value={1}>1 Month</option>
-                <option value={2}>2 Months</option>
-                <option value={3}>3 Months</option>
-              </select>
-              <select
-                value={newSt.paymentMethod}
-                onChange={(e) => setNewSt({ ...newSt, paymentMethod: e.target.value as 'CASH' | 'UPI' })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
+                <Copy className="w-3.5 h-3.5" />
+                Copy Details
+              </button>
+              <a
+                href={buildWhatsAppUrl(
+                  generatedCreds.mobile,
+                  `Welcome to ${settings.libraryName}!\n\nYour Student Portal Login Details:\nName: ${generatedCreds.fullName}\nStudent Login ID: ${generatedCreds.studentLoginId}\nMobile: ${generatedCreds.mobile}\nPassword: ${generatedCreds.password}\n\nYou can log in using your Student Login ID or Mobile Number.`
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="py-2.5 rounded-xl bg-[#16A34A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
               >
-                <option value="CASH">Cash Paid</option>
-                <option value="UPI">UPI Paid</option>
-              </select>
+                <MessageCircle className="w-3.5 h-3.5" />
+                Send on WhatsApp
+              </a>
             </div>
+            {generatedCreds.payment && (
+              <button
+                type="button"
+                onClick={() => {
+                  const pay = generatedCreds.payment!;
+                  setGeneratedCreds(null);
+                  setReceiptPayment(pay);
+                }}
+                className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Receipt className="w-4 h-4" />
+                Open Fee Receipt (Download / Print / WhatsApp)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Soft Delete Student Backup Confirmation Modal */}
+      {deleteStudentTarget && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200 dark:border-red-900 animate-modal-pop">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-extrabold text-red-700 dark:text-red-400">
+                Move {deleteStudentTarget.fullName} to Deleted Students?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteStudentTarget(null)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              The student&apos;s seat will be vacated and their profile will move to the <strong>Deleted Students</strong> tab (where you can recover them anytime). Download a backup copy before deleting.
+            </p>
             <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
+              type="button"
+              onClick={() => {
+                downloadStudentsCsv(
+                  [deleteStudentTarget],
+                  shifts,
+                  `student-backup-${deleteStudentTarget.id}.csv`
+                );
+                setDeleteBackupDone(true);
+              }}
+              className="w-full py-2.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              Confirm Admission & Generate Receipt
+              <Download className="w-4 h-4" />
+              {deleteBackupDone ? 'Student Backup Downloaded ✓' : 'Step 1: Download Student Backup CSV'}
             </button>
-          </form>
+            <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteConfirmed}
+                onChange={(e) => setDeleteConfirmed(e.target.checked)}
+                className="mt-0.5 accent-red-600"
+              />
+              <span>I have downloaded the backup &amp; confirm moving this student to Deleted Students.</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteStudentTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!deleteConfirmed}
+                onClick={async () => {
+                  const target = deleteStudentTarget;
+                  await apiRequest(`/api/admin/students/${target.id}`, { method: 'DELETE' });
+                  setDeleteStudentTarget(null);
+                  showToast('ok', `Moved ${target.fullName} to Deleted Students (recoverable).`);
+                  await loadOverview();
+                  await loadSeatMap(seatShiftId);
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D92D20] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {/* Edit Student Modal */}
       {editStudent && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               try {
                 await apiRequest(`/api/admin/students/${editStudent.id}`, {
                   method: 'PATCH',
-                  body: JSON.stringify(editStudent),
+                  body: JSON.stringify({
+                    ...editStudent,
+                    newPassword: editStudentNewPassword.trim() || undefined,
+                  }),
                 });
                 setEditStudent(null);
-                showToast('ok', 'Student updated.');
+                setEditStudentNewPassword('');
+                showToast(
+                  'ok',
+                  editStudentNewPassword.trim()
+                    ? 'Student details & password updated!'
+                    : 'Student updated.'
+                );
                 await loadOverview();
               } catch (err) {
                 showToast('err', err instanceof Error ? err.message : 'Update failed.');
               }
             }}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop my-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold">Edit {editStudent.fullName}</h3>
+              <div>
+                <h3 className="font-display text-lg font-extrabold">Edit {editStudent.fullName}</h3>
+                <p className="font-mono-num text-[11px] text-slate-500">
+                  Login ID: {editStudent.studentLoginId || editStudent.id}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setEditStudent(null)}
@@ -2974,56 +4619,92 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               value={editStudent.fullName}
               onChange={(e) => setEditStudent({ ...editStudent, fullName: e.target.value })}
               placeholder="Full Name"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
             />
             <input
               type="text"
               value={editStudent.address || ''}
               onChange={(e) => setEditStudent({ ...editStudent, address: e.target.value })}
               placeholder="Residential Address"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
             />
             <div className="grid grid-cols-2 gap-2">
-              <select
+              <CustomSelect
+                title="Select Shift"
                 value={editStudent.shiftId || 'shift_1'}
-                onChange={(e) => setEditStudent({ ...editStudent, shiftId: e.target.value as ShiftId })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
-              >
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={editStudent.seatNumber ?? ''}
-                onChange={(e) =>
-                  setEditStudent({ ...editStudent, seatNumber: Number(e.target.value) || null })
+                onChange={(val) => setEditStudent({ ...editStudent, shiftId: val as ShiftId })}
+                options={shifts.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  sublabel: `${s.startTime} – ${s.endTime}`,
+                }))}
+              />
+              <CustomSelect
+                title="Select Seat"
+                searchable
+                searchPlaceholder="Search seat (e.g. S12)..."
+                value={editStudent.seatNumber ? String(editStudent.seatNumber) : ''}
+                onChange={(val) =>
+                  setEditStudent({ ...editStudent, seatNumber: Number(val) || null })
                 }
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs font-mono-num"
-              >
-                <option value="">No Seat</option>
-                {Array.from({ length: 80 }, (_, idx) => idx + 1)
-                  .filter(
-                    (n) =>
-                      isAdminReservedSeat(n) ||
-                      (editStudent.gender === 'Female' ? isGirlsPublicSeat(n) : isBoysPublicSeat(n))
-                  )
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {formatSeatCode(n)} ({getSeatSectionLabel(n)})
-                    </option>
-                  ))}
-              </select>
+                options={[
+                  { value: '', label: 'No Seat', sublabel: 'Unassigned' },
+                  ...Array.from({ length: 80 }, (_, idx) => idx + 1)
+                    .filter(
+                      (n) =>
+                        isAdminReservedSeat(n, settings) ||
+                        (editStudent.gender === 'Female'
+                          ? isGirlsPublicSeat(n, settings)
+                          : isBoysPublicSeat(n, settings))
+                    )
+                    .map((n) => ({
+                      value: String(n),
+                      label: `Seat ${formatSeatCode(n)}`,
+                      badge: getSeatSectionLabel(n, settings),
+                    })),
+                ]}
+              />
             </div>
-            <input
-              type="date"
-              value={editStudent.membershipExpiryDate || ''}
-              onChange={(e) =>
-                setEditStudent({ ...editStudent, membershipExpiryDate: e.target.value })
-              }
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm font-mono-num"
-            />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">Expiry Date</label>
+                <input
+                  type="date"
+                  value={editStudent.membershipExpiryDate || ''}
+                  onChange={(e) =>
+                    setEditStudent({ ...editStudent, membershipExpiryDate: e.target.value })
+                  }
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">Due / Remaining Fee (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editStudent.dueAmount ?? 0}
+                  onChange={(e) =>
+                    setEditStudent({
+                      ...editStudent,
+                      dueAmount: Math.max(0, Number(e.target.value) || 0),
+                    })
+                  }
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1">
+                Set / Reset Student Password (optional)
+              </label>
+              <input
+                type="text"
+                value={editStudentNewPassword}
+                onChange={(e) => setEditStudentNewPassword(e.target.value)}
+                placeholder="Enter new password to reset (min 4 chars)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+            </div>
             <button
               type="submit"
               className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
@@ -3113,11 +4794,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </button>
                     </div>
 
-                    <select
-                      required
+                    <CustomSelect
+                      title="Select Registered Student"
+                      searchable
+                      searchPlaceholder="Search by name, ID, mobile, or seat..."
+                      placeholder="No unseated registered users waiting"
+                      disabled={candidateUsers.length === 0}
                       value={allotForm.studentId}
-                      onChange={(e) => {
-                        const st = students.find((u) => u.id === e.target.value) || null;
+                      onChange={(studentId) => {
+                        const st = students.find((u) => u.id === studentId) || null;
                         const nextGender = st?.gender === 'Female' ? 'Female' : 'Male';
                         const validCurrentSeat =
                           isAdminReservedSeat(allotForm.seatNumber) ||
@@ -3131,19 +4816,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           })
                         );
                       }}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-medium"
-                    >
-                      {candidateUsers.length === 0 ? (
-                        <option value="">No unseated registered users waiting</option>
-                      ) : (
-                        candidateUsers.map((st) => (
-                          <option key={st.id} value={st.id}>
-                            {st.fullName} · {st.id} · +91 {st.mobile} ({st.gender})
-                            {st.seatNumber ? ` [Seat ${formatSeatCode(st.seatNumber)}]` : ' [No Seat]'}
-                          </option>
-                        ))
-                      )}
-                    </select>
+                      options={candidateUsers.map((st) => ({
+                        value: st.id,
+                        label: st.fullName,
+                        sublabel: `${st.id} · +91 ${st.mobile} · ${st.gender}`,
+                        badge: st.seatNumber ? `Seat ${formatSeatCode(st.seatNumber)}` : 'No Seat',
+                      }))}
+                    />
 
                     {selectedUser && (
                       <div className="p-3 rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-[#C7E4D1] dark:border-emerald-900 text-xs flex flex-wrap items-center justify-between gap-2">
@@ -3429,13 +5108,14 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
 
                   {/* 2. Shift & Months */}
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-semibold mb-1">2. Shift *</label>
-                      <select
+                      <CustomSelect
+                        title="Select Study Shift"
                         value={allotForm.shiftId}
-                        onChange={(e) => {
-                          const shId = e.target.value as ShiftId;
+                        onChange={(val) => {
+                          const shId = val as ShiftId;
                           const sh = shifts.find((s) => s.id === shId);
                           setAllotForm({
                             ...allotForm,
@@ -3443,21 +5123,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             amount: calculateShiftFee(sh, allotForm.planDuration),
                           });
                         }}
-                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        {shifts.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.startTime}–{s.endTime})
-                          </option>
-                        ))}
-                      </select>
+                        options={shifts.map((s) => ({
+                          value: s.id,
+                          label: s.name,
+                          sublabel: `${s.startTime} – ${s.endTime}`,
+                          badge: `₹${s.fee1Month}/mo`,
+                        }))}
+                      />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Months *</label>
-                      <select
-                        value={allotForm.planDuration}
-                        onChange={(e) => {
-                          const dur = Number(e.target.value) as 1 | 2 | 3;
+                      <CustomSelect
+                        title="Select Plan Duration"
+                        value={String(allotForm.planDuration)}
+                        onChange={(val) => {
+                          const dur = Number(val) as 1 | 2 | 3;
                           const sh = shifts.find((s) => s.id === allotForm.shiftId);
                           setAllotForm({
                             ...allotForm,
@@ -3465,12 +5145,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             amount: calculateShiftFee(sh, dur),
                           });
                         }}
-                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        <option value={1}>1 Month</option>
-                        <option value={2}>2 Months</option>
-                        <option value={3}>3 Months</option>
-                      </select>
+                        options={[
+                          { value: '1', label: '1 Month' },
+                          { value: '2', label: '2 Months' },
+                          { value: '3', label: '3 Months' },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -3478,19 +5158,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs font-semibold mb-1">Payment Mode *</label>
-                      <select
+                      <CustomSelect
+                        title="Select Payment Mode"
                         value={allotForm.method}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setAllotForm({
                             ...allotForm,
-                            method: e.target.value as 'CASH' | 'UPI',
+                            method: val as 'CASH' | 'UPI',
                           })
                         }
-                        className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
-                      >
-                        <option value="CASH">Cash Paid</option>
-                        <option value="UPI">Online / UPI Paid</option>
-                      </select>
+                        options={[
+                          { value: 'CASH', label: 'Cash Paid' },
+                          { value: 'UPI', label: 'Online / UPI Paid' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold mb-1">Fee Received (₹) *</label>
@@ -3638,116 +5319,231 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         </div>
       )}
 
-      {/* Collect Cash Modal */}
-      {collectCashOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
-          <form
-            onSubmit={handleCollectCash}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-lg font-extrabold">Collect Fee at Desk</h3>
-              <button
-                type="button"
-                onClick={() => setCollectCashOpen(false)}
-                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <select
-              required
-              value={cashForm.studentId}
-              onChange={(e) => {
-                const st = students.find((x) => x.id === e.target.value);
-                setCashForm({
-                  ...cashForm,
-                  studentId: e.target.value,
-                  seatNumber: st?.seatNumber || (st?.gender === 'Female' ? 1 : 41),
-                  shiftId: st?.shiftId || cashForm.shiftId,
-                });
-              }}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
+      {/* Collect Cash / Fee Modal (With Student Photo Verification, Auto Date & Auto Due Calculation) */}
+      {collectCashOpen && (() => {
+        const selectedStudent = students.find((x) => x.id === cashForm.studentId) || null;
+        const calculatedDue = Math.max(
+          0,
+          (Number(cashForm.totalFee) || 0) - (Number(cashForm.amount) || 0)
+        );
+        return (
+          <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade">
+            <form
+              onSubmit={handleCollectCash}
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop my-4 max-h-[92vh] overflow-y-auto"
             >
-              <option value="">Select Student</option>
-              {students.map((st) => (
-                <option key={st.id} value={st.id}>
-                  {st.fullName} (+91 {st.mobile})
-                </option>
-              ))}
-            </select>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={cashForm.shiftId}
-                onChange={(e) => {
-                  const sh = shifts.find((s) => s.id === e.target.value);
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-lg font-extrabold">Collect Fee at Desk</h3>
+                <button
+                  type="button"
+                  onClick={() => setCollectCashOpen(false)}
+                  className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <CustomSelect
+                title="Select Student"
+                searchable
+                searchPlaceholder="Search student by name, Login ID or mobile..."
+                placeholder="Select Student"
+                value={cashForm.studentId}
+                onChange={(studentId) => {
+                  const st = students.find((x) => x.id === studentId);
+                  const shId = (st?.shiftId || cashForm.shiftId) as ShiftId;
+                  const sh = shifts.find((s) => s.id === shId);
+                  const fee = calculateShiftFee(sh, cashForm.planDuration);
                   setCashForm({
                     ...cashForm,
-                    shiftId: e.target.value as ShiftId,
-                    amount: calculateShiftFee(sh, cashForm.planDuration),
+                    studentId,
+                    seatNumber: st?.seatNumber || (st?.gender === 'Female' ? 1 : 41),
+                    shiftId: shId,
+                    totalFee: fee,
+                    amount: fee,
+                    paymentDate: cashForm.paymentDate || getTodayIstDate(),
                   });
                 }}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
-              >
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={cashForm.planDuration}
-                onChange={(e) => {
-                  const dur = Number(e.target.value) as 1 | 2 | 3;
-                  const sh = shifts.find((s) => s.id === cashForm.shiftId);
-                  setCashForm({
-                    ...cashForm,
-                    planDuration: dur,
-                    amount: calculateShiftFee(sh, dur),
-                  });
-                }}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-xs"
-              >
-                <option value={1}>1 Month</option>
-                <option value={2}>2 Months</option>
-                <option value={3}>3 Months</option>
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={cashForm.seatNumber}
-                onChange={(e) => setCashForm({ ...cashForm, seatNumber: Number(e.target.value) })}
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm font-mono-num"
-              >
-                {Array.from({ length: 80 }, (_, idx) => idx + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {formatSeatCode(n)} ({getSeatSectionLabel(n)})
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                required
-                min={0}
-                value={cashForm.amount}
-                onChange={(e) => setCashForm({ ...cashForm, amount: Number(e.target.value) })}
-                placeholder="Amount ₹"
-                className="px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm font-mono-num"
+                options={students.map((st) => ({
+                  value: st.id,
+                  label: st.fullName,
+                  sublabel: `+91 ${st.mobile} · ${st.studentLoginId || st.id}`,
+                  badge: st.seatNumber ? `Seat ${formatSeatCode(st.seatNumber)}` : 'No Seat',
+                }))}
               />
-            </div>
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#0B4F28] text-white text-sm font-bold cursor-pointer"
-            >
-              Confirm Cash & Issue Receipt
-            </button>
-          </form>
-        </div>
-      )}
+
+              {/* Complete Student Verification Card with Photo */}
+              {selectedStudent && (
+                <div className="p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/70 border border-[#DCE8DF] dark:border-slate-700 flex items-start gap-3">
+                  <div className="w-16 h-20 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 border border-[#BFE2CB] dark:border-emerald-800 overflow-hidden flex items-center justify-center shrink-0">
+                    {selectedStudent.photoUrl ? (
+                      <img
+                        src={selectedStudent.photoUrl}
+                        alt={selectedStudent.fullName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="font-display text-lg font-extrabold text-[#0B4F28] dark:text-emerald-300">
+                        {selectedStudent.fullName.charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                    <p className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
+                      {selectedStudent.fullName}
+                    </p>
+                    <p className="text-slate-600 dark:text-slate-300 truncate">
+                      Father: {selectedStudent.fatherName || '—'} · {selectedStudent.gender}
+                    </p>
+                    <p className="font-mono-num text-[11px] text-slate-500">
+                      Login: {selectedStudent.studentLoginId || selectedStudent.id} · +91 {selectedStudent.mobile}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                      Current Seat:{' '}
+                      <strong>
+                        {selectedStudent.seatNumber
+                          ? formatSeatCode(selectedStudent.seatNumber)
+                          : 'None'}
+                      </strong>{' '}
+                      · Exp: <strong>{formatDisplayDate(selectedStudent.membershipExpiryDate)}</strong>
+                    </p>
+                    {Number(selectedStudent.dueAmount || 0) > 0 && (
+                      <p className="text-[11px] font-bold text-red-600 dark:text-red-400">
+                        Previous Pending Due: ₹{selectedStudent.dueAmount}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <CustomSelect
+                  title="Select Shift"
+                  value={cashForm.shiftId}
+                  onChange={(val) => {
+                    const sh = shifts.find((s) => s.id === val);
+                    const fee = calculateShiftFee(sh, cashForm.planDuration);
+                    setCashForm({
+                      ...cashForm,
+                      shiftId: val as ShiftId,
+                      totalFee: fee,
+                      amount: fee,
+                    });
+                  }}
+                  options={shifts.map((s) => ({
+                    value: s.id,
+                    label: s.name,
+                    sublabel: `${s.startTime} – ${s.endTime}`,
+                  }))}
+                />
+                <CustomSelect
+                  title="Select Plan Duration"
+                  value={String(cashForm.planDuration)}
+                  onChange={(val) => {
+                    const dur = Number(val) as 1 | 2 | 3;
+                    const sh = shifts.find((s) => s.id === cashForm.shiftId);
+                    const fee = calculateShiftFee(sh, dur);
+                    setCashForm({
+                      ...cashForm,
+                      planDuration: dur,
+                      totalFee: fee,
+                      amount: fee,
+                    });
+                  }}
+                  options={[
+                    { value: '1', label: '1 Month' },
+                    { value: '2', label: '2 Months' },
+                    { value: '3', label: '3 Months' },
+                  ]}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <CustomSelect
+                  title="Select Seat"
+                  searchable
+                  searchPlaceholder="Search seat (e.g. S44)..."
+                  value={String(cashForm.seatNumber)}
+                  onChange={(val) => setCashForm({ ...cashForm, seatNumber: Number(val) })}
+                  options={Array.from({ length: 80 }, (_, idx) => idx + 1).map((n) => ({
+                    value: String(n),
+                    label: `Seat ${formatSeatCode(n)}`,
+                    badge: getSeatSectionLabel(n, settings),
+                  }))}
+                />
+                <CustomSelect
+                  title="Payment Mode"
+                  value={cashForm.method}
+                  onChange={(val) => setCashForm({ ...cashForm, method: val as 'CASH' | 'UPI' })}
+                  options={[
+                    { value: 'CASH', label: 'Cash Paid' },
+                    { value: 'UPI', label: 'UPI Paid' },
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">
+                  Payment Date (Auto-filled Today · Editable)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={cashForm.paymentDate}
+                  onChange={(e) => setCashForm({ ...cashForm, paymentDate: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Total Fee (₹)</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={cashForm.totalFee}
+                    onChange={(e) =>
+                      setCashForm({ ...cashForm, totalFee: Math.max(0, Number(e.target.value)) })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Amount Paid Now (₹) *</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    value={cashForm.amount}
+                    onChange={(e) =>
+                      setCashForm({ ...cashForm, amount: Math.max(0, Number(e.target.value)) })
+                    }
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num font-bold"
+                  />
+                </div>
+              </div>
+
+              {calculatedDue > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 flex items-center justify-between text-xs font-bold text-amber-800 dark:text-amber-300">
+                  <span>Auto Due / Remaining Fee:</span>
+                  <span className="font-mono-num text-sm">₹{calculatedDue}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-bold cursor-pointer"
+              >
+                Confirm Fee &amp; Open Receipt (Print / WhatsApp)
+              </button>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* Announcement Modal */}
       {annModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -3770,16 +5566,23 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   category: annCat,
                   message: annMsg,
                   durationMinutes,
+                  attachmentUrl: annAttachmentUrl || null,
+                  attachmentName: annAttachmentName || null,
+                  attachmentType: annAttachmentType || null,
+                  published: true,
                 }),
               });
               setAnnModalOpen(false);
               setAnnTitle('');
               setAnnMsg('');
+              setAnnAttachmentUrl('');
+              setAnnAttachmentName('');
+              setAnnAttachmentType('');
               setAnnDurationPreset('1440');
               showToast('ok', 'Announcement published! Pop-up sent to all students.');
               await loadOverview();
             }}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop my-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-extrabold">Publish Notice</h3>
@@ -3795,17 +5598,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
                 Category
               </label>
-              <select
+              <CustomSelect
+                title="Select Notice Category"
                 value={annCat}
-                onChange={(e) => setAnnCat(e.target.value as Announcement['category'])}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-              >
-                {['Notice', 'Holiday', 'Maintenance', 'Urgent'].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setAnnCat(val as Announcement['category'])}
+                options={['Notice', 'Holiday', 'Maintenance', 'Urgent'].map((c) => ({
+                  value: c,
+                  label: c,
+                }))}
+              />
             </div>
             <input
               type="text"
@@ -3823,15 +5624,101 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               onChange={(e) => setAnnMsg(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
             />
+
+            {/* PDF / Image Attachment Upload */}
+            <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Attach PDF or Image (Optional)
+              </label>
+              {annAttachmentUrl ? (
+                <div className="space-y-2">
+                  {annAttachmentType === 'image' && (
+                    <img
+                      src={annAttachmentUrl}
+                      alt={annAttachmentName || 'Attachment'}
+                      className="w-full max-h-36 object-contain rounded-xl border border-slate-200 bg-white"
+                    />
+                  )}
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-semibold text-[#0B4F28] dark:text-emerald-400">
+                      <Paperclip className="w-3.5 h-3.5 inline mr-1" />
+                      {annAttachmentName || 'Attached File'}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={annAttachmentUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-blue-600 font-bold hover:underline"
+                      >
+                        Preview
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAnnAttachmentUrl('');
+                          setAnnAttachmentName('');
+                          setAnnAttachmentType('');
+                        }}
+                        className="text-red-600 font-bold cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              <label className="w-full py-2 px-3 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-600 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer">
+                {annUploading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                {annUploading
+                  ? 'Uploading file...'
+                  : annAttachmentUrl
+                  ? 'Replace PDF / Image'
+                  : 'Upload PDF or Image File'}
+                <input
+                  type="file"
+                  accept="image/*,.pdf,application/pdf"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    setAnnUploading(true);
+                    try {
+                      const url = await compressAndUploadImage(file, 'notice-attachment', 1400);
+                      setAnnAttachmentUrl(url);
+                      setAnnAttachmentName(file.name);
+                      setAnnAttachmentType(
+                        file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+                          ? 'pdf'
+                          : file.type.startsWith('image/')
+                          ? 'image'
+                          : 'file'
+                      );
+                    } catch (err) {
+                      showToast('err', err instanceof Error ? err.message : 'File upload failed.');
+                    } finally {
+                      setAnnUploading(false);
+                      e.target.value = '';
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
                 Announcement Display Duration (Auto-Expiry Timer)
               </label>
-              <select
+              <CustomSelect
+                title="Select Display Duration"
                 value={annDurationPreset}
-                onChange={(e) =>
+                onChange={(val) =>
                   setAnnDurationPreset(
-                    e.target.value as
+                    val as
                       | '5'
                       | '30'
                       | '60'
@@ -3843,18 +5730,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       | 'custom'
                   )
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-              >
-                <option value="5">5 Minutes (Quick Alert)</option>
-                <option value="30">30 Minutes</option>
-                <option value="60">1 Hour</option>
-                <option value="360">6 Hours</option>
-                <option value="720">12 Hours</option>
-                <option value="1440">24 Hours (1 Day)</option>
-                <option value="4320">3 Days</option>
-                <option value="10080">7 Days</option>
-                <option value="custom">Custom Duration...</option>
-              </select>
+                options={[
+                  { value: '5', label: '5 Minutes', sublabel: 'Quick Alert' },
+                  { value: '30', label: '30 Minutes' },
+                  { value: '60', label: '1 Hour' },
+                  { value: '360', label: '6 Hours' },
+                  { value: '720', label: '12 Hours' },
+                  { value: '1440', label: '24 Hours (1 Day)' },
+                  { value: '4320', label: '3 Days' },
+                  { value: '10080', label: '7 Days' },
+                  { value: 'custom', label: 'Custom Duration...' },
+                ]}
+              />
             </div>
             {annDurationPreset === 'custom' && (
               <div className="grid grid-cols-2 gap-2">
@@ -3866,15 +5753,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   onChange={(e) => setAnnCustomVal(Math.max(1, Number(e.target.value) || 1))}
                   className="px-3.5 py-2 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                 />
-                <select
+                <CustomSelect
+                  title="Select Time Unit"
                   value={annCustomUnit}
-                  onChange={(e) => setAnnCustomUnit(e.target.value as 'mins' | 'hours' | 'days')}
-                  className="px-3 py-2 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                >
-                  <option value="mins">Minutes</option>
-                  <option value="hours">Hours</option>
-                  <option value="days">Days</option>
-                </select>
+                  onChange={(val) => setAnnCustomUnit(val as 'mins' | 'hours' | 'days')}
+                  options={[
+                    { value: 'mins', label: 'Minutes' },
+                    { value: 'hours', label: 'Hours' },
+                    { value: 'days', label: 'Days' },
+                  ]}
+                />
               </div>
             )}
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -3882,9 +5770,422 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             </p>
             <button
               type="submit"
-              className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-bold cursor-pointer"
+              disabled={annUploading}
+              className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
             >
               Broadcast Now
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* App-Wide Sponsorship / Offer Pop-up Modal */}
+      {sponsorModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!sponsorImageUrl.trim() && !sponsorTitle.trim() && !sponsorMsg.trim()) {
+                showToast('err', 'Please upload an image or enter a title/message.');
+                return;
+              }
+              let startsAtIso: string | undefined;
+              if (sponsorStartMode === 'schedule') {
+                if (!sponsorStartDateTime) {
+                  showToast('err', 'Please select a scheduled start date & time.');
+                  return;
+                }
+                const parsedStart = new Date(sponsorStartDateTime);
+                if (Number.isNaN(parsedStart.getTime())) {
+                  showToast('err', 'Invalid start date & time.');
+                  return;
+                }
+                startsAtIso = parsedStart.toISOString();
+              }
+
+              let expiresAtIso: string | undefined;
+              let durationMinutes: number | undefined;
+              if (sponsorEndMode === 'datetime') {
+                if (!sponsorEndDateTime) {
+                  showToast('err', 'Please select an end date & time.');
+                  return;
+                }
+                const parsedEnd = new Date(sponsorEndDateTime);
+                if (Number.isNaN(parsedEnd.getTime())) {
+                  showToast('err', 'Invalid end date & time.');
+                  return;
+                }
+                expiresAtIso = parsedEnd.toISOString();
+              } else if (sponsorDurationPreset === 'custom') {
+                const v = Math.max(1, Number(sponsorCustomVal) || 1);
+                durationMinutes =
+                  sponsorCustomUnit === 'mins'
+                    ? v
+                    : sponsorCustomUnit === 'hours'
+                    ? v * 60
+                    : v * 1440;
+              } else {
+                durationMinutes = Number(sponsorDurationPreset) || 1440;
+              }
+
+              setSponsorPublishing(true);
+              try {
+                await apiRequest('/api/admin/announcements', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    kind: 'sponsorship',
+                    category: sponsorCat,
+                    title: sponsorTitle.trim(),
+                    message: sponsorMsg.trim(),
+                    imageUrl: sponsorImageUrl.trim() || null,
+                    startsAt: startsAtIso || null,
+                    expiresAt: expiresAtIso || null,
+                    durationMinutes,
+                  }),
+                });
+                setSponsorModalOpen(false);
+                setSponsorTitle('');
+                setSponsorMsg('');
+                setSponsorImageUrl('');
+                setSponsorStartMode('now');
+                setSponsorStartDateTime('');
+                setSponsorEndMode('duration');
+                setSponsorDurationPreset('1440');
+                setSponsorEndDateTime('');
+                showToast(
+                  'ok',
+                  startsAtIso
+                    ? 'Sponsorship pop-up scheduled! It will appear across all user panels at the set time.'
+                    : 'Sponsorship pop-up published across all user panels!'
+                );
+                await loadOverview();
+              } catch (err) {
+                showToast(
+                  'err',
+                  err instanceof Error ? err.message : 'Failed to publish sponsorship.'
+                );
+              } finally {
+                setSponsorPublishing(false);
+              }
+            }}
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-display text-lg font-extrabold leading-tight">
+                    Publish Sponsorship / Offer
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Pop-up across Library, Cyber Cafe &amp; Samrat Ashok Club
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSponsorModalOpen(false)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Category */}
+            <div className="grid grid-cols-2 gap-2">
+              {(['Sponsorship', 'Offer'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSponsorCat(cat)}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    sponsorCat === cat
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {cat === 'Sponsorship' ? 'Sponsorship / Ad' : 'Special Offer'}
+                </button>
+              ))}
+            </div>
+
+            {/* Banner / Poster Image Upload */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                Sponsorship / Offer Image (Banner or Poster)
+              </label>
+              {sponsorImageUrl ? (
+                <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950">
+                  <img
+                    src={sponsorImageUrl}
+                    alt="Sponsorship preview"
+                    className="w-full max-h-52 object-contain block"
+                  />
+                  <div className="p-2.5 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-[#0B4F28] dark:text-emerald-400 hover:underline cursor-pointer inline-flex items-center gap-1">
+                      <Upload className="w-3.5 h-3.5" />
+                      Change Image
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={sponsorUploading}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setSponsorUploading(true);
+                          try {
+                            const url = await compressAndUploadImage(file, 'sponsorship', 1200);
+                            setSponsorImageUrl(url);
+                          } catch (err) {
+                            showToast(
+                              'err',
+                              err instanceof Error ? err.message : 'Image upload failed.'
+                            );
+                          } finally {
+                            setSponsorUploading(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setSponsorImageUrl('')}
+                      className="text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/50 hover:border-amber-500 transition-colors cursor-pointer text-center">
+                  {sponsorUploading ? (
+                    <>
+                      <Loader2 className="w-6 h-6 text-amber-600 animate-spin" />
+                      <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                        Uploading banner image...
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon className="w-6 h-6 text-amber-600" />
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Tap to Upload Sponsorship / Offer Image
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        JPG, PNG, or WEBP · Full poster shows clearly without cropping
+                      </span>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={sponsorUploading}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setSponsorUploading(true);
+                      try {
+                        const url = await compressAndUploadImage(file, 'sponsorship', 1200);
+                        setSponsorImageUrl(url);
+                      } catch (err) {
+                        showToast(
+                          'err',
+                          err instanceof Error ? err.message : 'Image upload failed.'
+                        );
+                      } finally {
+                        setSponsorUploading(false);
+                      }
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* Optional Heading & Text */}
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                placeholder="Heading / Offer Title (Optional if image added)"
+                value={sponsorTitle}
+                onChange={(e) => setSponsorTitle(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+              <textarea
+                rows={3}
+                placeholder="Message / Offer details (Optional — shown below the image)"
+                value={sponsorMsg}
+                onChange={(e) => setSponsorMsg(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+            </div>
+
+            {/* Start Time */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                When to Start Pop-up
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSponsorStartMode('now')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                    sponsorStartMode === 'now'
+                      ? 'bg-[#0B4F28] text-white border-[#0B4F28]'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Immediately (Now)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSponsorStartMode('schedule')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                    sponsorStartMode === 'schedule'
+                      ? 'bg-[#0B4F28] text-white border-[#0B4F28]'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Schedule Specific Time
+                </button>
+              </div>
+              {sponsorStartMode === 'schedule' && (
+                <input
+                  type="datetime-local"
+                  required
+                  value={sponsorStartDateTime}
+                  onChange={(e) => setSponsorStartDateTime(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                />
+              )}
+            </div>
+
+            {/* End Time / Auto-Expiry */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400">
+                Display Duration / Auto-Stop Time
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSponsorEndMode('duration')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                    sponsorEndMode === 'duration'
+                      ? 'bg-[#0B4F28] text-white border-[#0B4F28]'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Duration Timer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSponsorEndMode('datetime')}
+                  className={`py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                    sponsorEndMode === 'datetime'
+                      ? 'bg-[#0B4F28] text-white border-[#0B4F28]'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Specific End Date &amp; Time
+                </button>
+              </div>
+
+              {sponsorEndMode === 'duration' ? (
+                <>
+                  <CustomSelect
+                    title="Select Display Duration"
+                    value={sponsorDurationPreset}
+                    onChange={(val) =>
+                      setSponsorDurationPreset(
+                        val as
+                          | '5'
+                          | '30'
+                          | '60'
+                          | '360'
+                          | '720'
+                          | '1440'
+                          | '4320'
+                          | '10080'
+                          | 'custom'
+                      )
+                    }
+                    options={[
+                      { value: '5', label: '5 Minutes' },
+                      { value: '30', label: '30 Minutes' },
+                      { value: '60', label: '1 Hour' },
+                      { value: '360', label: '6 Hours' },
+                      { value: '720', label: '12 Hours' },
+                      { value: '1440', label: '24 Hours (1 Day)' },
+                      { value: '4320', label: '3 Days' },
+                      { value: '10080', label: '7 Days' },
+                      { value: 'custom', label: 'Custom Duration...' },
+                    ]}
+                  />
+                  {sponsorDurationPreset === 'custom' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={sponsorCustomVal}
+                        onChange={(e) =>
+                          setSponsorCustomVal(Math.max(1, Number(e.target.value) || 1))
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                      />
+                      <CustomSelect
+                        title="Select Time Unit"
+                        value={sponsorCustomUnit}
+                        onChange={(val) =>
+                          setSponsorCustomUnit(val as 'mins' | 'hours' | 'days')
+                        }
+                        options={[
+                          { value: 'mins', label: 'Minutes' },
+                          { value: 'hours', label: 'Hours' },
+                          { value: 'days', label: 'Days' },
+                        ]}
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <input
+                  type="datetime-local"
+                  required
+                  value={sponsorEndDateTime}
+                  onChange={(e) => setSponsorEndDateTime(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                />
+              )}
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              During the active window, this pop-up appears automatically when any user opens the app (Library, Cyber Cafe, or Samrat Ashok Club). Users can tap Close / I Have Read to continue, or Don&apos;t Show Again to permanently hide it.
+            </p>
+
+            <button
+              type="submit"
+              disabled={sponsorUploading || sponsorPublishing}
+              className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {sponsorPublishing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Publishing...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  {sponsorStartMode === 'schedule'
+                    ? 'Schedule Sponsorship Pop-up'
+                    : 'Publish Sponsorship Pop-up'}
+                </>
+              )}
             </button>
           </form>
         </div>
@@ -3896,43 +6197,153 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await apiRequest('/api/admin/settings', {
-                method: 'PUT',
-                body: JSON.stringify(upiDraft),
-              });
-              setUpiEditorOpen(false);
-              showToast('ok', 'UPI Gateway updated!');
-              await loadOverview();
+              if (savingUpi || uploadingPaymentQr) return;
+              setSavingUpi(true);
+              try {
+                await apiRequest('/api/admin/settings', {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    upiId: upiDraft.upiId,
+                    upiPayeeName: upiDraft.upiPayeeName,
+                    paymentQrUrl: upiDraft.paymentQrUrl,
+                  }),
+                });
+                setUpiEditorOpen(false);
+                showToast('ok', 'UPI Gateway & Payment QR updated!');
+                await loadOverview();
+              } catch (err) {
+                showToast('err', err instanceof Error ? err.message : 'Could not update UPI Gateway.');
+              } finally {
+                setSavingUpi(false);
+              }
             }}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop max-h-[90dvh] overflow-y-auto"
           >
-            <h3 className="font-display text-lg font-extrabold">Update UPI Payment Gateway</h3>
-            <input
-              type="text"
-              required
-              value={upiDraft.upiId}
-              onChange={(e) => setUpiDraft({ ...upiDraft, upiId: e.target.value })}
-              placeholder="UPI ID (e.g. 9161417198@ybl)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm font-mono-num"
-            />
-            <input
-              type="text"
-              required
-              value={upiDraft.upiPayeeName}
-              onChange={(e) => setUpiDraft({ ...upiDraft, upiPayeeName: e.target.value })}
-              placeholder="Payee Name"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
-            />
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-[#0B4F28] dark:text-emerald-400" />
+                Update UPI &amp; Payment QR
+              </h3>
               <button
                 type="button"
                 onClick={() => setUpiEditorOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  UPI ID *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={upiDraft.upiId}
+                  onChange={(e) => setUpiDraft({ ...upiDraft, upiId: e.target.value })}
+                  placeholder="UPI ID (e.g. 9161417198@ybl)"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Account / Payee Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={upiDraft.upiPayeeName}
+                  onChange={(e) => setUpiDraft({ ...upiDraft, upiPayeeName: e.target.value })}
+                  placeholder="Payee Name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Optional Custom Payment QR Upload */}
+            <div className="rounded-2xl border border-dashed border-[#C7E4D1] dark:border-emerald-900 bg-[#F4FBF6] dark:bg-emerald-950/25 p-4 space-y-3">
+              <div>
+                <p className="text-xs font-extrabold text-[#0B4F28] dark:text-emerald-300">
+                  Custom Payment QR Code (Optional)
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+                  Upload your PhonePe, Google Pay, Paytm, or Bank QR image to show directly on the student registration payment form. Leave empty to use the auto-generated dynamic UPI QR.
+                </p>
+              </div>
+
+              {upiDraft.paymentQrUrl && (
+                <div className="flex flex-col items-center gap-2 bg-white dark:bg-slate-900 rounded-xl p-3 border border-slate-200 dark:border-slate-700">
+                  <img
+                    src={upiDraft.paymentQrUrl}
+                    alt="Custom Payment QR Preview"
+                    className="w-40 h-40 object-contain rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setUpiDraft((prev) => ({ ...prev, paymentQrUrl: null }))}
+                    className="text-[11px] font-bold text-[#D92D20] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove Custom QR (Use Dynamic UPI QR)
+                  </button>
+                </div>
+              )}
+
+              <label className="w-full py-2.5 px-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#0B4F28] text-[#0B4F28] dark:text-emerald-300 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#EAF7EF] dark:hover:bg-emerald-950/60">
+                {uploadingPaymentQr ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                {uploadingPaymentQr
+                  ? 'Uploading QR Image...'
+                  : upiDraft.paymentQrUrl
+                  ? 'Replace Payment QR Image'
+                  : 'Upload Payment QR Image'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingPaymentQr}
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setUploadingPaymentQr(true);
+                    try {
+                      const url = await compressAndUploadImage(file, 'payment-qr', 1000);
+                      setUpiDraft((prev) => ({ ...prev, paymentQrUrl: url }));
+                      showToast('ok', 'Payment QR uploaded! Click Save Changes to apply.');
+                    } catch (err) {
+                      showToast(
+                        'err',
+                        err instanceof Error ? err.message : 'Could not upload Payment QR.'
+                      );
+                    } finally {
+                      setUploadingPaymentQr(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setUpiEditorOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold">
-                Save UPI
+              <button
+                type="submit"
+                disabled={savingUpi || uploadingPaymentQr}
+                className="px-4 py-2 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {savingUpi && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Save Changes
               </button>
             </div>
           </form>
@@ -4027,37 +6438,143 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         </div>
       )}
 
-      {confirmResetOpen && (
+      {confirmRevenueResetOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
-            <div className="flex items-center gap-3 text-[#D92D20]">
-              <AlertTriangle className="w-6 h-6" />
-              <h3 className="font-display text-lg font-extrabold">Reset Database to Fresh Slate?</h3>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-50 dark:bg-red-950/50 text-[#D92D20] flex items-center justify-center shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                  Reset Revenue Counters?
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Sets displayed amounts back to ₹0
+                </p>
+              </div>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              This will clear all students, seat allotments, payments, complaints, and announcements, leaving 0 students and 80 open green seats across all 5 shifts.
+              This will immediately reset <strong>Previous Month</strong>, <strong>This Month</strong>, <strong>Cash vs UPI</strong>, and <strong>Total Collected</strong> counters to <strong>₹0</strong>. New payments collected after this will start counting fresh from ₹0.
             </p>
-            <div className="flex justify-end gap-2">
+            <div className="rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-[#C7E4D1] dark:border-emerald-900 px-3.5 py-2.5 text-[11px] text-[#0B4F28] dark:text-emerald-300">
+              All student receipts and every previous month&apos;s record remain safely saved in <strong>Monthly Records &amp; Previous Months</strong> below.
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1 flex-wrap">
               <button
                 type="button"
-                onClick={() => setConfirmResetOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold"
+                onClick={() => setConfirmRevenueResetOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>
+              {settings.revenueResetAt && (
+                <button
+                  type="button"
+                  disabled={resettingRevenue}
+                  onClick={() => handleRevenueCounterAction('restore')}
+                  className="px-4 py-2 rounded-xl border border-[#0B4F28] text-[#0B4F28] dark:text-emerald-400 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Restore Full Totals
+                </button>
+              )}
               <button
                 type="button"
-                onClick={async () => {
-                  await apiRequest('/api/admin/maintenance/reset-slate', { method: 'POST' });
-                  setConfirmResetOpen(false);
-                  showToast('ok', 'Database reset to fresh slate (0 Students, 80 Open Seats).');
-                  await loadOverview();
-                  await loadSeatMap(seatShiftId);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#D92D20] text-white text-xs font-bold cursor-pointer"
+                disabled={resettingRevenue}
+                onClick={() => handleRevenueCounterAction('reset')}
+                className="px-4 py-2 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
-                Yes, Reset Everything
+                {resettingRevenue && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Yes, Reset to ₹0
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmResetOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200 dark:border-red-900/70 animate-modal-pop">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-red-100 dark:bg-red-950/60 text-[#D92D20] flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#D92D20]">
+                  Permanent Warning · Full Library Reset
+                </p>
+                <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                  Reset Entire Digital Library to Zero?
+                </h3>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-red-50/90 dark:bg-red-950/35 border border-red-200 dark:border-red-900/60 p-3.5 space-y-2 text-xs text-red-900 dark:text-red-200 leading-relaxed">
+              <p className="font-bold">
+                Clicking OK will completely wipe all Digital Library data and reset the library app to a clean, empty fresh slate:
+              </p>
+              <ul className="list-disc pl-4 space-y-1 text-[11px]">
+                <li>All registered student accounts, profiles &amp; logins will be deleted (0 Students).</li>
+                <li>All seat allotments &amp; seat locks will be cleared (all 80 seats across 5 shifts become open green).</li>
+                <li>All payments, fee receipts &amp; revenue totals will be erased (reset to ₹0).</li>
+                <li>All attendance logs, complaints, announcements, sponsorships &amp; pending requests will be removed.</li>
+              </ul>
+              <p className="text-[11px] font-bold pt-0.5">
+                This action cannot be undone. Please download your Monthly Worksheet first if you need a backup.
+              </p>
+            </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Note: Your Admin login, shift timings, UPI/QR &amp; Wi-Fi settings, and Cyber Cafe / Samrat Ashok Club records will remain untouched.
+            </p>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmResetOpen(false);
+                  openWorksheetModal('ALL');
+                }}
+                className="px-3.5 py-2 rounded-xl border border-[#0B4F28] text-[#0B4F28] dark:text-emerald-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Save Backup First
+              </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={resettingSlate}
+                  onClick={() => setConfirmResetOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={resettingSlate}
+                  onClick={async () => {
+                    setResettingSlate(true);
+                    try {
+                      await apiRequest('/api/admin/maintenance/reset-slate', { method: 'POST' });
+                      setConfirmResetOpen(false);
+                      setPayMonthFilter('ALL');
+                      setPaySearch('');
+                      setStudentSearch('');
+                      showToast('ok', 'Digital Library completely reset to fresh slate (0 Students, ₹0 Revenue, 80 Open Seats).');
+                      await loadOverview();
+                      await loadSeatMap(seatShiftId);
+                    } catch (err) {
+                      showToast('err', err instanceof Error ? err.message : 'Could not reset library database.');
+                    } finally {
+                      setResettingSlate(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {resettingSlate && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {resettingSlate ? 'Resetting...' : 'OK, Reset Everything'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -4068,7 +6585,38 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              setAdminPassErr('');
+              if (adminPassForm.next.length < 6) {
+                setAdminPassErr('New password must be at least 6 characters.');
+                return;
+              }
+              if (adminPassForm.next !== adminPassForm.confirm) {
+                setAdminPassErr('New password and Confirm password do not match.');
+                return;
+              }
+              setAdminPassSaving(true);
               try {
+                if (adminPassMode === 'masterKey') {
+                  if (!adminPassForm.masterKey.trim()) {
+                    setAdminPassErr('Please enter your Administrator Master Key.');
+                    setAdminPassSaving(false);
+                    return;
+                  }
+                  await apiRequest('/api/auth/library-admin/forgot-password', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      masterKey: adminPassForm.masterKey.trim(),
+                      newPassword: adminPassForm.next,
+                      confirmPassword: adminPassForm.confirm,
+                    }),
+                  });
+                  setAdminPassModal(false);
+                  setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
+                  showToast('ok', 'Library Admin password reset via Master Key! Please sign in again with your new password.');
+                  onLogout();
+                  return;
+                }
+
                 await apiRequest('/api/admin/change-password', {
                   method: 'POST',
                   body: JSON.stringify({
@@ -4077,42 +6625,154 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   }),
                 });
                 setAdminPassModal(false);
-                setAdminPassForm({ cur: '', next: '' });
-                showToast('ok', 'Admin password updated!');
+                setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
+                showToast('ok', 'Library Admin password updated successfully!');
               } catch (err) {
-                showToast('err', err instanceof Error ? err.message : 'Failed to update password.');
+                setAdminPassErr(err instanceof Error ? err.message : 'Failed to update password.');
+              } finally {
+                setAdminPassSaving(false);
               }
             }}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-3.5 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
+            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
           >
-            <h3 className="font-display text-lg font-extrabold">Change Admin Password</h3>
-            <input
-              type="password"
-              required
-              placeholder="Current Password"
-              value={adminPassForm.cur}
-              onChange={(e) => setAdminPassForm({ ...adminPassForm, cur: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="New Password (min 6 chars)"
-              value={adminPassForm.next}
-              onChange={(e) => setAdminPassForm({ ...adminPassForm, next: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 text-sm"
-            />
-            <div className="flex justify-end gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[#0B4F28] dark:text-emerald-400" />
+                Change / Reset Admin Password
+              </h3>
               <button
                 type="button"
-                onClick={() => setAdminPassModal(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-bold"
+                onClick={() => {
+                  setAdminPassModal(false);
+                  setAdminPassErr('');
+                }}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Mode Toggle: Current Password vs Master Key */}
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminPassMode('change');
+                  setAdminPassErr('');
+                }}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  adminPassMode === 'change'
+                    ? 'bg-white dark:bg-slate-900 text-[#0B4F28] dark:text-emerald-400 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Use Current Password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminPassMode('masterKey');
+                  setAdminPassErr('');
+                }}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  adminPassMode === 'masterKey'
+                    ? 'bg-white dark:bg-slate-900 text-[#0B4F28] dark:text-emerald-400 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                Reset via Master Key
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {adminPassMode === 'change' ? (
+                <div className="relative">
+                  <input
+                    type={showAdminPass ? 'text' : 'password'}
+                    required
+                    placeholder="Current Password"
+                    value={adminPassForm.cur}
+                    onChange={(e) => setAdminPassForm({ ...adminPassForm, cur: e.target.value })}
+                    className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPass((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <input
+                    type={showAdminPass ? 'text' : 'password'}
+                    required
+                    autoComplete="off"
+                    placeholder="Enter Administrator Master Key"
+                    value={adminPassForm.masterKey}
+                    onChange={(e) => setAdminPassForm({ ...adminPassForm, masterKey: e.target.value })}
+                    className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPass((s) => !s)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label="Toggle master key visibility"
+                  >
+                    {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              )}
+
+              <input
+                type={showAdminPass ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                placeholder="New Password (min 6 chars)"
+                value={adminPassForm.next}
+                onChange={(e) => setAdminPassForm({ ...adminPassForm, next: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+
+              <input
+                type={showAdminPass ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                placeholder="Confirm New Password"
+                value={adminPassForm.confirm}
+                onChange={(e) => setAdminPassForm({ ...adminPassForm, confirm: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+              />
+            </div>
+
+            {adminPassErr && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
+                {adminPassErr}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminPassModal(false);
+                  setAdminPassErr('');
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold">
-                Update Password
+              <button
+                type="submit"
+                disabled={adminPassSaving}
+                className="px-4 py-2 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {adminPassSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {adminPassMode === 'masterKey' ? 'Reset Password' : 'Update Password'}
               </button>
             </div>
           </form>
@@ -4156,6 +6816,96 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         settings={settings}
         shifts={shifts}
         onClose={() => setReceiptPayment(null)}
+      />
+
+      {cleanOldModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                  Clean Old Records (60+ Days)?
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Frees Firebase database storage automatically
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2 text-xs">
+              {!cleanOldPreview ? (
+                <div className="flex items-center gap-2 text-slate-500 py-1">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0B4F28]" />
+                  Scanning database for records older than 60 days...
+                </div>
+              ) : (
+                <>
+                  <p className="font-bold text-slate-800 dark:text-slate-100">
+                    Found {cleanOldPreview.totalRemoved} old record(s) to clean:
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>Fee Receipts: <strong>{cleanOldPreview.removedPayments}</strong></span>
+                    <span>Complaints: <strong>{cleanOldPreview.removedComplaints}</strong></span>
+                    <span>Attendance Logs: <strong>{cleanOldPreview.removedAttendance}</strong></span>
+                    <span>Old Requests: <strong>{cleanOldPreview.removedRegistrations + cleanOldPreview.removedPasswordRequests}</strong></span>
+                    <span>Expired Notices: <strong>{cleanOldPreview.removedAnnouncements}</strong></span>
+                    <span>Expired Sessions: <strong>{cleanOldPreview.removedSessions}</strong></span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-[#C7E4D1] dark:border-emerald-900 px-3.5 py-2.5 text-[11px] text-[#0B4F28] dark:text-emerald-300 leading-relaxed">
+              <strong>100% Safe for Accounts:</strong> Student accounts, logins, passwords, seats, shifts &amp; settings will <strong>NOT</strong> be deleted. Tip: Download your Monthly Worksheet first to keep a permanent offline copy.
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setCleanOldModalOpen(false);
+                  openWorksheetModal('ALL');
+                }}
+                className="px-3.5 py-2 rounded-xl border border-[#0B4F28] text-[#0B4F28] dark:text-emerald-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Save Worksheet First
+              </button>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCleanOldModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={cleaningOld || !cleanOldPreview}
+                  onClick={() => void handleConfirmCleanOldRecords()}
+                  className="px-4 py-2 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {cleaningOld && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {cleaningOld ? 'Cleaning...' : 'Clean Now'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <LibraryWorksheetModal
+        isOpen={worksheetModalOpen}
+        initialPeriod={worksheetInitialPeriod}
+        payments={payments}
+        students={students}
+        shifts={shifts}
+        settings={settings}
+        onClose={() => setWorksheetModalOpen(false)}
+        onNotify={showToast}
       />
 
       {zoomImage && (

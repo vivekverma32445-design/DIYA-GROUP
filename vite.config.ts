@@ -38,7 +38,7 @@ export default defineConfig(() => {
           description:
             "DIYA'S GROUP Official Portal — Diya's The Vision Digital Library & Diya's Cyber Cafe, Near Bhaduara Petrol Pump, Ghazipur (UP).",
           theme_color: '#0F2C5C',
-          background_color: '#F7FAF8',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
