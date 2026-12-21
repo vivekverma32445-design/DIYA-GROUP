@@ -88,22 +88,22 @@ export function formatFirebaseAuthError(err: unknown): string {
     err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code || '') : '';
   switch (code) {
     case 'auth/operation-not-allowed':
-      return 'Firebase Auth provider abhi Console me enable nahi hai. Admin Firebase Console → Authentication → Sign-in method me Google aur Email/Password enable karein.';
+      return 'Firebase Auth provider is not enabled yet. Enable Google and Email/Password in Firebase Console → Authentication → Sign-in method.';
     case 'auth/unauthorized-domain':
-      return 'Ye domain Firebase Console → Authentication → Settings → Authorized domains me add nahi hai.';
+      return `This domain (${typeof window !== 'undefined' ? window.location.hostname : 'current site'}) is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
     case 'auth/popup-blocked':
-      return 'Browser ne Google popup block kar diya. Popup allow karein ya niche Email Link option use karein.';
+      return 'Google sign-in popup was blocked by your browser. Allow popups or use the Email Verification Link option below.';
     case 'auth/popup-closed-by-user':
-      return 'Google verification popup band ho gaya. Kripya dubara try karein.';
+      return 'Google verification popup was closed before finishing. Please try again.';
     case 'auth/invalid-email':
-      return 'Kripya sahi Email / Gmail address enter karein.';
+      return 'Please enter a valid Gmail / Email address.';
     case 'auth/too-many-requests':
-      return 'Bahut zyada attempts ho gaye hain. Kripya kuch minute baad dubara try karein.';
+      return 'Too many attempts. Please wait a few minutes and try again.';
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
-      return 'Ye Email pehle se Firebase par registered hai. Kripya "Verify with Google (1-Tap)" use karein ya "Reset Link bhejein" click karein.';
+      return 'This email already exists in Firebase Auth. Please use "Verify with Google (1-Tap)" or click "Send Reset Link".';
     case 'auth/network-request-failed':
-      return 'Internet connection check karein aur dubara koshish karein.';
+      return 'Network error. Please check your internet connection and try again.';
     default:
       return err instanceof Error ? err.message : 'Email verification failed.';
   }
@@ -112,16 +112,14 @@ export function formatFirebaseAuthError(err: unknown): string {
 export async function verifyGoogleEmailForReset(): Promise<{ idToken: string; email: string }> {
   const auth = getClientAuth();
   if (!auth) {
-    throw new Error(
-      'Firebase Web Auth configured nahi hai (VITE_FIREBASE_* keys missing). Kripya Admin se sampark karein.'
-    );
+    throw new Error('Email verification is not configured on this deployment yet. Please contact the Library Admin.');
   }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(auth, provider);
   const email = (cred.user.email || '').trim().toLowerCase();
   if (!cred.user.emailVerified || !email) {
-    throw new Error('Google account email verified nahi mila.');
+    throw new Error('Your Google account email could not be verified.');
   }
   const idToken = await cred.user.getIdToken(true);
   return { idToken, email };
@@ -137,9 +135,7 @@ export async function startEmailLinkVerificationForReset(
 }> {
   const auth = getClientAuth();
   if (!auth) {
-    throw new Error(
-      'Firebase Web Auth configured nahi hai (VITE_FIREBASE_* keys missing). Kripya Admin se sampark karein.'
-    );
+    throw new Error('Email verification is not configured on this deployment yet. Please contact the Library Admin.');
   }
   const cleanEmail = email.trim().toLowerCase();
   try {
@@ -170,7 +166,7 @@ export async function startEmailLinkVerificationForReset(
 export async function resendCurrentUserVerificationEmail(): Promise<void> {
   const auth = getClientAuth();
   if (!auth?.currentUser) {
-    throw new Error('Pehle upar Email daal kar verification link bhejein.');
+    throw new Error('Please enter your email and send a verification link first.');
   }
   await sendEmailVerification(auth.currentUser);
 }
@@ -178,9 +174,7 @@ export async function resendCurrentUserVerificationEmail(): Promise<void> {
 export async function sendFirebasePasswordResetEmailForExisting(email: string): Promise<void> {
   const auth = getClientAuth();
   if (!auth) {
-    throw new Error(
-      'Firebase Web Auth configured nahi hai (VITE_FIREBASE_* keys missing). Kripya Admin se sampark karein.'
-    );
+    throw new Error('Email verification is not configured on this deployment yet. Please contact the Library Admin.');
   }
   await sendPasswordResetEmail(auth, email.trim().toLowerCase());
 }

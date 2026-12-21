@@ -1811,6 +1811,7 @@ export async function handleApiRequest(
       gender?: Gender;
       password?: string;
       confirmPassword?: string;
+      firebaseIdToken?: string;
     }>(req);
     const fullName = String(body.fullName || '').trim();
     const mobile = sanitizeMobile(body.mobile || '');
@@ -1818,6 +1819,7 @@ export async function handleApiRequest(
     const gender = body.gender as Gender;
     const password = String(body.password || '');
     const confirmPassword = String(body.confirmPassword || '');
+    const firebaseIdToken = String(body.firebaseIdToken || '').trim();
 
     if (!fullName || fullName.length < 2) {
       return jsonResponse({ error: 'Please enter your full name.' }, 400);
@@ -1842,6 +1844,34 @@ export async function handleApiRequest(
     }
     if (password !== confirmPassword) {
       return jsonResponse({ error: 'Password and Confirm Password do not match.' }, 400);
+    }
+
+    let emailVerified = false;
+    if (firebaseIdToken) {
+      const projectId = extractFirebaseProjectIdFromEnv(backend.projectId, env);
+      if (!projectId) {
+        return jsonResponse(
+          { error: 'Firebase project is not configured on the server yet.' },
+          503
+        );
+      }
+      try {
+        const verified = await verifyFirebaseIdToken(firebaseIdToken, projectId);
+        if (verified.email !== email) {
+          return jsonResponse(
+            {
+              error: `Verified email (${verified.email}) does not match the entered email (${email}).`,
+            },
+            400
+          );
+        }
+        emailVerified = true;
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Email verification failed.' },
+          401
+        );
+      }
     }
 
     const passwordHash = await hashPassword(password);
@@ -1875,6 +1905,7 @@ export async function handleApiRequest(
         fatherName: '',
         gender,
         email,
+        emailVerified,
         mobile,
         passwordHash,
         photoUrl: null,
@@ -2133,7 +2164,7 @@ export async function handleApiRequest(
       ok: true,
       studentName: out.studentName,
       mobile: out.mobile,
-      message: `Password updated successfully for ${out.studentName}! Ab aap naye password se login kar sakte hain.`,
+      message: `Password updated successfully for ${out.studentName}! You can now sign in with your new password.`,
     });
   }
 

@@ -75,6 +75,13 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
   const [showRegConfirmPass, setShowRegConfirmPass] = useState(false);
   const [regLoading, setRegLoading] = useState(false);
   const [regError, setRegError] = useState('');
+  const [regVerifyStep, setRegVerifyStep] = useState<'idle' | 'link_sent' | 'existing_user' | 'verified'>('idle');
+  const [regVerifiedEmail, setRegVerifiedEmail] = useState('');
+  const [regVerifiedToken, setRegVerifiedToken] = useState('');
+  const [regVerifyLoading, setRegVerifyLoading] = useState(false);
+  const [regVerifyMsg, setRegVerifyMsg] = useState('');
+  const [regVerifyErr, setRegVerifyErr] = useState('');
+  const [regResendCooldown, setRegResendCooldown] = useState(0);
   const regPassRules = evaluatePasswordStrength(regPassword);
 
   // Forgot Password Modal
@@ -90,7 +97,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
     30,
     'student-auth-register-tab'
   );
-  useBackStep(forgotOpen, () => setForgotOpen(false), 40, 'forgot-password-modal');
+  useBackStep(forgotOpen, () => closeForgotModal(), 40, 'forgot-password-modal');
   const [forgotMobile, setForgotMobile] = useState('');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotNewPass, setForgotNewPass] = useState('');
@@ -115,6 +122,146 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
     }, 1000);
     return () => window.clearInterval(t);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (regResendCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setRegResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [regResendCooldown]);
+
+  const isRegEmailVerified = Boolean(
+    regVerifiedToken &&
+      regVerifiedEmail &&
+      regVerifiedEmail === regEmail.trim().toLowerCase()
+  );
+
+  const resetRegEmailVerification = () => {
+    setRegVerifyStep('idle');
+    setRegVerifiedEmail('');
+    setRegVerifiedToken('');
+    setRegVerifyMsg('');
+    setRegVerifyErr('');
+    setRegResendCooldown(0);
+    void signOutFirebaseQuietly();
+  };
+
+  const handleRegGoogleVerify = async () => {
+    setRegVerifyErr('');
+    setRegVerifyMsg('');
+    setRegError('');
+    setRegVerifyLoading(true);
+    try {
+      const { idToken, email } = await verifyGoogleEmailForReset();
+      setRegEmail(email);
+      setRegVerifiedEmail(email);
+      setRegVerifiedToken(idToken);
+      setRegVerifyStep('verified');
+      setRegVerifyMsg(`Email verified via Google (${email}).`);
+    } catch (err) {
+      setRegVerifyErr(formatFirebaseAuthError(err));
+    } finally {
+      setRegVerifyLoading(false);
+    }
+  };
+
+  const handleRegSendVerificationLink = async () => {
+    setRegVerifyErr('');
+    setRegVerifyMsg('');
+    setRegError('');
+    const cleanEmail = regEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setRegVerifyErr('Please enter a valid Gmail / Email address first.');
+      return;
+    }
+    if (!regPassRules.valid) {
+      setRegVerifyErr('Please create a strong password below before sending the verification link.');
+      return;
+    }
+    setRegVerifyLoading(true);
+    try {
+      const out = await startEmailLinkVerificationForReset(cleanEmail, regPassword);
+      if (out.status === 'already_verified' && out.idToken) {
+        setRegVerifiedEmail(out.email);
+        setRegVerifiedToken(out.idToken);
+        setRegVerifyStep('verified');
+        setRegVerifyMsg(`Email already verified (${out.email}).`);
+      } else if (out.status === 'existing_account') {
+        setRegVerifyStep('existing_user');
+        setRegVerifyErr(
+          'This email is already in Firebase Auth. Tap "Verify with Google (1-Tap)" above or send a reset link.'
+        );
+      } else {
+        setRegVerifiedEmail(out.email);
+        setRegVerifyStep('link_sent');
+        setRegResendCooldown(60);
+        setRegVerifyMsg(
+          `Verification link sent to ${out.email}. Check Inbox and Spam / Promotions folder, then tap "I Have Verified My Email".`
+        );
+      }
+    } catch (err) {
+      setRegVerifyErr(formatFirebaseAuthError(err));
+    } finally {
+      setRegVerifyLoading(false);
+    }
+  };
+
+  const handleRegCheckVerified = async () => {
+    setRegVerifyErr('');
+    setRegVerifyMsg('');
+    setRegVerifyLoading(true);
+    try {
+      const res = await checkEmailVerifiedAndGetToken();
+      if (!res.verified || !res.idToken || !res.email) {
+        setRegVerifyErr(
+          'Email is not verified yet. Open the link from your Inbox / Spam folder, then tap this button again.'
+        );
+        return;
+      }
+      setRegEmail(res.email);
+      setRegVerifiedEmail(res.email);
+      setRegVerifiedToken(res.idToken);
+      setRegVerifyStep('verified');
+      setRegVerifyMsg(`Email verified (${res.email}). You can now register.`);
+    } catch (err) {
+      setRegVerifyErr(formatFirebaseAuthError(err));
+    } finally {
+      setRegVerifyLoading(false);
+    }
+  };
+
+  const handleRegResendLink = async () => {
+    if (regResendCooldown > 0) return;
+    setRegVerifyErr('');
+    setRegVerifyLoading(true);
+    try {
+      await resendCurrentUserVerificationEmail();
+      setRegResendCooldown(60);
+      setRegVerifyMsg('Verification link re-sent. Please check your Inbox and Spam folder.');
+    } catch (err) {
+      setRegVerifyErr(formatFirebaseAuthError(err));
+    } finally {
+      setRegVerifyLoading(false);
+    }
+  };
+
+  const handleRegSendResetLink = async () => {
+    setRegVerifyErr('');
+    setRegVerifyLoading(true);
+    try {
+      await sendFirebasePasswordResetEmailForExisting(regEmail);
+      setRegResendCooldown(60);
+      setRegVerifyMsg(
+        `Password link sent to ${regEmail.trim()}. After setting it via email, enter that same password below and tap Verify, or use "Verify with Google (1-Tap)".`
+      );
+      setRegVerifyStep('idle');
+    } catch (err) {
+      setRegVerifyErr(formatFirebaseAuthError(err));
+    } finally {
+      setRegVerifyLoading(false);
+    }
+  };
 
   const resetForgotModalState = () => {
     setForgotErr('');
@@ -176,6 +323,10 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       setRegError('Password and Confirm Password do not match.');
       return;
     }
+    if (passwordResetMode !== 'admin' && isClientFirebaseConfigured && !isRegEmailVerified) {
+      setRegError('Please verify your Gmail / Email address before creating your account.');
+      return;
+    }
 
     setRegLoading(true);
     try {
@@ -188,8 +339,10 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
           gender: regGender,
           password: regPassword,
           confirmPassword: regConfirmPassword,
+          ...(isRegEmailVerified ? { firebaseIdToken: regVerifiedToken } : {}),
         }),
       });
+      void signOutFirebaseQuietly();
       onLoginSuccess(res.token, res.user);
     } catch (err) {
       setRegError(err instanceof Error ? err.message : 'Registration failed.');
@@ -260,7 +413,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       setVerifiedEmailAddr(email);
       setForgotEmail(email);
       setEmailVerifyStep('google_verified');
-      setForgotMsg(`Google email verified (${email}). Ab apna naya password set karein.`);
+      setForgotMsg(`Google email verified (${email}). Now set your new password below.`);
     } catch (err) {
       setForgotErr(formatFirebaseAuthError(err));
     } finally {
@@ -273,7 +426,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
     setForgotErr('');
     setForgotMsg('');
     if (!verifiedIdToken) {
-      setForgotErr('Pehle Google email verify karein.');
+      setForgotErr('Please verify your Google email first.');
       return;
     }
     if (!forgotPassRules.valid) {
@@ -326,14 +479,14 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       } else if (out.status === 'existing_account') {
         setEmailVerifyStep('existing_user');
         setForgotErr(
-          'Ye email pehle se Firebase par registered hai. Sabse aasan tareeka: "Verify with Google (1-Tap)" click karein, ya niche "Send Reset Link" use karein.'
+          'This email is already registered in Firebase Auth. Use "Verify with Google (1-Tap)" above or click "Send Reset Link" below.'
         );
       } else {
         setVerifiedEmailAddr(out.email);
         setEmailVerifyStep('link_sent');
         setResendCooldown(60);
         setForgotMsg(
-          `Verification link bhej diya gaya hai: ${out.email}. Inbox ke saath Spam / Promotions folder bhi check karein!`
+          `Verification link sent to ${out.email}. Check your Inbox and Spam / Promotions folder.`
         );
       }
     } catch (err) {
@@ -351,7 +504,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       const res = await checkEmailVerifiedAndGetToken();
       if (!res.verified || !res.idToken) {
         setForgotErr(
-          'Email abhi verify nahi hua hai. Kripya apna Inbox / Spam folder kholkar link par click karein, phir dubara yeh button dabayein.'
+          'Email is not verified yet. Open the verification link from your Inbox / Spam folder, then tap this button again.'
         );
         return;
       }
@@ -374,7 +527,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
     try {
       await resendCurrentUserVerificationEmail();
       setResendCooldown(60);
-      setForgotMsg('Verification link dubara bhej diya gaya hai. Spam folder bhi check karein.');
+      setForgotMsg('Verification link re-sent. Please check your Inbox and Spam folder.');
     } catch (err) {
       setForgotErr(formatFirebaseAuthError(err));
     } finally {
@@ -384,7 +537,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
 
   const handleSendExistingResetLink = async () => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
-      setForgotErr('Kripya sahi Email address enter karein.');
+      setForgotErr('Please enter a valid email address.');
       return;
     }
     setForgotErr('');
@@ -393,7 +546,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       await sendFirebasePasswordResetEmailForExisting(forgotEmail);
       setResendCooldown(60);
       setForgotMsg(
-        `Reset link ${forgotEmail.trim()} par bhej diya gaya hai! Link se apna password set karke upar wahi password daal kar "Send Verification Link" click karein — ya seedha "Verify with Google" use karein.`
+        `Reset link sent to ${forgotEmail.trim()}. Set your password via that email link, then enter the same password below and tap "Send Verification Link" — or simply use "Verify with Google (1-Tap)".`
       );
       setEmailVerifyStep('choose');
     } catch (err) {
@@ -611,11 +764,137 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
                     type="email"
                     required
                     value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setRegEmail(next);
+                      if (
+                        regVerifiedEmail &&
+                        next.trim().toLowerCase() !== regVerifiedEmail
+                      ) {
+                        resetRegEmailVerification();
+                      }
+                    }}
                     placeholder="yourname@gmail.com"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
                   />
                 </div>
+
+                {/* Inline Email Verification for Registration */}
+                {passwordResetMode !== 'admin' && (
+                  <div className="mt-2.5">
+                    {isRegEmailVerified ? (
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-[#0B4F28] dark:text-emerald-200">
+                        <span className="flex items-center gap-1.5 font-semibold truncate">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          Verified: {regVerifiedEmail}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={resetRegEmailVerification}
+                          className="text-[11px] font-bold underline shrink-0 cursor-pointer"
+                        >
+                          Change
+                        </button>
+                      </div>
+                    ) : !isClientFirebaseConfigured ? (
+                      <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200">
+                        Email verification is not active on this domain yet. You can still complete registration now.
+                      </div>
+                    ) : regVerifyStep === 'link_sent' ? (
+                      <div className="p-3 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-2 text-xs">
+                        <p className="text-[#0B4F28] dark:text-emerald-200 font-semibold">
+                          Verification link sent to {regVerifiedEmail}. Check Inbox &amp; Spam folder.
+                        </p>
+                        {regVerifyErr && (
+                          <p className="text-[11px] font-semibold text-red-600 dark:text-red-300">
+                            {regVerifyErr}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={regVerifyLoading}
+                            onClick={handleRegCheckVerified}
+                            className="flex-1 py-2 px-3 rounded-lg bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {regVerifyLoading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            I Have Verified My Email
+                          </button>
+                          <button
+                            type="button"
+                            disabled={regResendCooldown > 0 || regVerifyLoading}
+                            onClick={handleRegResendLink}
+                            className="py-2 px-2.5 rounded-lg border border-emerald-300 dark:border-emerald-700 text-[#0B4F28] dark:text-emerald-300 text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            {regResendCooldown > 0 ? `Resend (${regResendCooldown}s)` : 'Resend'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800/50 border border-[#DCE8DF] dark:border-slate-700 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                            Verify Email Before Registering
+                          </span>
+                          <span className="text-[10px] font-semibold text-[#0B4F28] dark:text-emerald-400">
+                            Required
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={regVerifyLoading}
+                            onClick={handleRegGoogleVerify}
+                            className="py-2 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 hover:border-[#0B4F28] text-slate-800 dark:text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {regVerifyLoading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0B4F28]" />
+                            ) : (
+                              <ShieldCheck className="w-3.5 h-3.5 text-[#0B4F28]" />
+                            )}
+                            Verify with Google
+                          </button>
+                          <button
+                            type="button"
+                            disabled={regVerifyLoading}
+                            onClick={handleRegSendVerificationLink}
+                            className="py-2 px-3 rounded-lg bg-[#0B4F28] hover:bg-[#135D33] text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            Send Email Link
+                          </button>
+                        </div>
+                        {regVerifyStep === 'existing_user' && (
+                          <button
+                            type="button"
+                            disabled={regVerifyLoading}
+                            onClick={handleRegSendResetLink}
+                            className="w-full py-1.5 px-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Send Firebase Reset Link
+                          </button>
+                        )}
+                        {regVerifyErr && (
+                          <p className="text-[11px] font-semibold text-red-600 dark:text-red-300">
+                            {regVerifyErr}
+                          </p>
+                        )}
+                        {regVerifyMsg && (
+                          <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            {regVerifyMsg}
+                          </p>
+                        )}
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          For Email Link, enter your password below first. Google 1-Tap works instantly.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -790,7 +1069,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
             onClick={closeForgotModal}
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <motion.div
               key="forgot-password-card"
@@ -910,12 +1189,12 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               ) : (
                 <div className="space-y-3.5">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Apna registered Gmail / Email verify karke turant naya password set karein. Admin approval ka wait nahi karna padega.
+                    Verify your registered Gmail / Email to reset your password instantly without waiting for Admin approval.
                   </p>
 
                   {!isClientFirebaseConfigured && (
                     <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
-                      Email verification abhi enable nahi hua hai. Kripya Library Admin se sampark karein (Admin panel se turant Admin Approval Mode on kiya ja sakta hai).
+                      Email verification is not configured on this website yet. Please contact the Library Admin (Admin can also enable Admin Approval backup mode from the Admin Panel).
                     </div>
                   )}
 
@@ -1030,7 +1309,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
                           Email: <span className="font-semibold">{verifiedEmailAddr}</span>
                         </p>
                         <p className="text-[11px] opacity-90">
-                          Inbox ke saath <strong>Spam / Promotions</strong> folder bhi check karein. Link par click karne ke baad niche button dabayein.
+                          Please check your <strong>Inbox</strong> and <strong>Spam / Promotions</strong> folder. After clicking the verification link, tap the button below.
                         </p>
                       </div>
 

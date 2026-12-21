@@ -78,6 +78,7 @@ export interface PublicUser {
   fatherName: string;
   gender: Gender;
   email: string;
+  emailVerified?: boolean;
   mobile: string;
   address?: string;
   photoUrl: string | null;
