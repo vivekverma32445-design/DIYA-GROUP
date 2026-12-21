@@ -5,8 +5,47 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function cleanEnv(raw: string | undefined): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
 export default defineConfig(() => {
+  const fbApiKey = cleanEnv(process.env.VITE_FIREBASE_API_KEY || process.env.apiKey);
+  const fbAuthDomain = cleanEnv(process.env.VITE_FIREBASE_AUTH_DOMAIN || process.env.authDomain);
+  const fbProjectId = cleanEnv(process.env.VITE_FIREBASE_PROJECT_ID || process.env.projectId);
+  const fbStorageBucket = cleanEnv(
+    process.env.VITE_FIREBASE_STORAGE_BUCKET || process.env.storageBucket
+  );
+  const fbMessagingSenderId = cleanEnv(
+    process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || process.env.messagingSenderId
+  );
+  const fbAppId = cleanEnv(process.env.VITE_FIREBASE_APP_ID || process.env.appId);
+  const fbMeasurementId = cleanEnv(
+    process.env.VITE_FIREBASE_MEASUREMENT_ID || process.env.measurementId
+  );
+
   return {
+    define: {
+      __DIYA_FIREBASE_WEB_CONFIG__: JSON.stringify({
+        apiKey: fbApiKey,
+        authDomain: fbAuthDomain,
+        projectId: fbProjectId,
+        storageBucket: fbStorageBucket,
+        messagingSenderId: fbMessagingSenderId,
+        appId: fbAppId,
+        measurementId: fbMeasurementId,
+      }),
+      'import.meta.env.VITE_FIREBASE_API_KEY': JSON.stringify(fbApiKey),
+      'import.meta.env.VITE_FIREBASE_AUTH_DOMAIN': JSON.stringify(fbAuthDomain),
+      'import.meta.env.VITE_FIREBASE_PROJECT_ID': JSON.stringify(fbProjectId),
+      'import.meta.env.VITE_FIREBASE_STORAGE_BUCKET': JSON.stringify(fbStorageBucket),
+      'import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID': JSON.stringify(fbMessagingSenderId),
+      'import.meta.env.VITE_FIREBASE_APP_ID': JSON.stringify(fbAppId),
+      'import.meta.env.VITE_FIREBASE_MEASUREMENT_ID': JSON.stringify(fbMeasurementId),
+    },
     plugins: [
       react(),
       tailwindcss(),

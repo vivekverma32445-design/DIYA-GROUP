@@ -12,14 +12,44 @@ import {
 } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 
+declare const __DIYA_FIREBASE_WEB_CONFIG__:
+  | {
+      apiKey?: string;
+      authDomain?: string;
+      projectId?: string;
+      storageBucket?: string;
+      messagingSenderId?: string;
+      appId?: string;
+      measurementId?: string;
+    }
+  | undefined;
+
+function cleanConfigVal(raw: string | undefined): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
+const injectedConfig =
+  typeof __DIYA_FIREBASE_WEB_CONFIG__ !== 'undefined' && __DIYA_FIREBASE_WEB_CONFIG__
+    ? __DIYA_FIREBASE_WEB_CONFIG__
+    : {};
+
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || '',
+  apiKey: cleanConfigVal(injectedConfig.apiKey || import.meta.env.VITE_FIREBASE_API_KEY),
+  authDomain: cleanConfigVal(injectedConfig.authDomain || import.meta.env.VITE_FIREBASE_AUTH_DOMAIN),
+  projectId: cleanConfigVal(injectedConfig.projectId || import.meta.env.VITE_FIREBASE_PROJECT_ID),
+  storageBucket: cleanConfigVal(
+    injectedConfig.storageBucket || import.meta.env.VITE_FIREBASE_STORAGE_BUCKET
+  ),
+  messagingSenderId: cleanConfigVal(
+    injectedConfig.messagingSenderId || import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID
+  ),
+  appId: cleanConfigVal(injectedConfig.appId || import.meta.env.VITE_FIREBASE_APP_ID),
+  measurementId: cleanConfigVal(
+    injectedConfig.measurementId || import.meta.env.VITE_FIREBASE_MEASUREMENT_ID
+  ),
 };
 
 export const isClientFirebaseConfigured = Boolean(
