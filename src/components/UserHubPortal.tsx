@@ -129,7 +129,7 @@ export const UserHubPortal: React.FC<UserHubPortalProps> = ({
                   `Seating: ${seatSummary}`,
                   'Flexible Shifts + Full Day Access with live seat map',
                   'Online / QR Admission Form & Instant Seat Verification',
-                  'Dynamic UPI QR fee renewal, Wi-Fi password & PDF receipts',
+                  'Online UPI fee renewal, Wi-Fi access & instant receipts',
                 ].map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
                     <span className="w-5 h-5 rounded-full bg-[#EAF7EF] dark:bg-emerald-950/70 text-[#0B4F28] dark:text-emerald-400 flex items-center justify-center shrink-0 mt-0.5">

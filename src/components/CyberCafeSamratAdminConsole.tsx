@@ -22,7 +22,6 @@ import type {
   LibrarySettings,
   PublicUser,
   SacAuditLog,
-  SacRoleAccount,
   StaffPortalAccessInfo,
 } from '../types';
 import { CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
@@ -36,7 +35,6 @@ interface CafeSacOverviewPayload {
   competitionStaffRegistrations: CompetitionStaffRegistration[];
   staffPortalAccessInfo?: StaffPortalAccessInfo;
   sacAuditLogs?: SacAuditLog[];
-  sacRoleAccounts?: SacRoleAccount[];
   cafeInquiries: CyberCafeInquiry[];
 }
 
@@ -110,7 +108,6 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
     undefined
   );
   const [sacAuditLogs, setSacAuditLogs] = useState<SacAuditLog[]>([]);
-  const [sacRoleAccounts, setSacRoleAccounts] = useState<SacRoleAccount[]>([]);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [credModalOpen, setCredModalOpen] = useState(false);
@@ -136,7 +133,6 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
       setStaffList(res.competitionStaffRegistrations || []);
       setStaffAccessInfo(res.staffPortalAccessInfo);
       setSacAuditLogs(res.sacAuditLogs || []);
-      setSacRoleAccounts(res.sacRoleAccounts || []);
     } catch (err) {
       showToast(
         'err',
@@ -181,7 +177,8 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
         (r) =>
           !r.verificationStatus ||
           r.verificationStatus === 'SUBMITTED' ||
-          r.verificationStatus === 'UNDER_VERIFICATION'
+          r.verificationStatus === 'UNDER_VERIFICATION' ||
+          r.verificationStatus === 'CORRECTION_REQUIRED'
       ).length,
     [registrations]
   );
@@ -424,14 +421,14 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
         </div>
       </header>
 
-      {/* Toast Notification */}
+      {/* Toast Notification (always visible above open modals) */}
       {toast && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 animate-toast-pop print:hidden">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-2rem)] max-w-lg animate-toast-pop print:hidden">
           <div
-            className={`p-3.5 rounded-2xl border text-sm font-semibold flex items-center justify-between gap-3 shadow-sm ${
+            className={`p-3.5 rounded-2xl border text-sm font-semibold flex items-center justify-between gap-3 shadow-xl ${
               toast.type === 'ok'
-                ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
-                : 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                ? 'bg-emerald-50 dark:bg-emerald-950/95 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                : 'bg-red-50 dark:bg-red-950/95 border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
             }`}
           >
             <span>{toast.text}</span>
@@ -456,7 +453,6 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
             staffList={staffList}
             staffPortalAccessInfo={staffAccessInfo}
             sacAuditLogs={sacAuditLogs}
-            sacRoleAccounts={sacRoleAccounts}
             onRefresh={loadOverview}
             showToast={showToast}
             activeTab={sacTab}

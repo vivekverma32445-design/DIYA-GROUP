@@ -93,8 +93,8 @@ export const QrCodeDisplay: React.FC<QrCodeDisplayProps> = ({
       ctx.fillText((sublabel || 'OFFICIAL LIBRARY QR CODE').toUpperCase(), 500, 68);
 
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 42px sans-serif';
-      ctx.fillText("Diya's Digital Library", 500, 128);
+      ctx.font = 'bold 38px sans-serif';
+      ctx.fillText("Diya's The Vision Digital Library", 500, 128, 920);
 
       ctx.fillStyle = '#E2E8F0';
       ctx.font = '22px sans-serif';
@@ -143,7 +143,7 @@ export const QrCodeDisplay: React.FC<QrCodeDisplayProps> = ({
     try {
       if (navigator.share) {
         await navigator.share({
-          title: label || "Diya's Digital Library QR",
+          title: label || "Diya's The Vision Digital Library QR",
           text: `${label || 'QR Code'} — Payload: ${value}`,
         });
       } else {

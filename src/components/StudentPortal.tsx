@@ -560,8 +560,10 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <BrandLogo customLogoUrl={settings.customLogoUrl} size="sm" />
             <div className="min-w-0">
-              <p className="font-display text-sm sm:text-base font-extrabold text-[#0B4F28] dark:text-emerald-400 truncate">
-                {settings.libraryName}
+              <p className="font-display text-[13px] sm:text-base font-extrabold text-[#0B4F28] dark:text-emerald-400 leading-tight">
+                {settings.libraryName === "Diya's Digital Library"
+                  ? "Diya's The Vision Digital Library"
+                  : settings.libraryName}
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate hidden sm:block">
                 Student Portal · {user.id}
@@ -677,8 +679,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           Seat {formatSeatCode(user.seatNumber)}
                         </p>
                         <p className="text-sm text-emerald-100 mt-1">
-                          {activeShift ? `${activeShift.name} (${activeShift.startTime} – ${activeShift.endTime})` : 'Assigned Shift'} ·{' '}
-                          {user.seatNumber ? getSeatSectionLabel(user.seatNumber, settings) : 'Library Wing'}
+                          {activeShift ? `${activeShift.name} (${activeShift.startTime} – ${activeShift.endTime})` : 'Assigned Shift'}
                         </p>
                       </div>
                       <div className="text-left sm:text-right">
@@ -1120,7 +1121,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   Official Fee Receipts
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                  Verified digital receipts stamped by {settings.libraryName} — tap any receipt to download PNG or share
+                  Official receipts from {settings.libraryName === "Diya's Digital Library" ? "Diya's The Vision Digital Library" : settings.libraryName} — tap any receipt to download or share
                 </p>
               </div>
               <div className="px-3.5 py-2 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 border border-[#C7E4D1] dark:border-emerald-900 text-xs font-bold text-[#0B4F28] dark:text-emerald-300 self-start">
@@ -1220,7 +1221,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                       <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1">
                         <p className="font-semibold text-slate-800 dark:text-slate-200">
-                          Seat {formatSeatCode(p.seatNumber)} ({getSeatSectionLabel(p.seatNumber)}) · {p.shiftName} ({p.planDuration} Month)
+                          Seat {formatSeatCode(p.seatNumber)} · {p.shiftName} ({p.planDuration} Month)
                         </p>
                         <p className="text-slate-500 dark:text-slate-400 font-mono-num">
                           Duration: {formatDisplayDate(p.validFrom)} To {formatDisplayDate(p.validTo)}
@@ -2137,7 +2138,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       <QrCameraScannerModal
         isOpen={regScannerOpen}
         title="Scan Library Registration QR"
-        subtitle="Scan the official Admission QR Code displayed at Diya's Digital Library"
+        subtitle="Scan the official Admission QR Code displayed at Diya's The Vision Digital Library"
         onClose={() => setRegScannerOpen(false)}
         onScanSuccess={handleVerifyRegQr}
       />

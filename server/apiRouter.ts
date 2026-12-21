@@ -60,9 +60,12 @@ import type {
   SessionRecord,
   StorageBackend,
   StoredPasswordRequest,
-  StoredSacRoleAccount,
   StoredUser,
 } from './dbTypes.ts';
+import {
+  extractFirebaseProjectIdFromEnv,
+  verifyFirebaseIdToken,
+} from './firebaseToken.ts';
 import {
   hashPassword,
   needsPasswordRehash,
@@ -520,7 +523,7 @@ export async function handleApiRequest(
       {
         valid: false,
         error:
-          "Invalid Library Registration QR Code. Please scan the official admission QR displayed at Diya's Digital Library desk.",
+          "Invalid Library Registration QR Code. Please scan the official admission QR displayed at Diya's The Vision Digital Library desk.",
       },
       400
     );
@@ -1994,6 +1997,143 @@ export async function handleApiRequest(
     return jsonResponse({
       ok: true,
       message: 'Password reset request sent to Library Admin for approval.',
+    });
+  }
+
+  // Auth: Forgot Password via Firebase Email Verification (Free — Zero SMS)
+  if (method === 'POST' && pathname === '/api/auth/forgot-password/complete-email-reset') {
+    const body = await readJsonBody<{
+      firebaseIdToken?: string;
+      newPassword?: string;
+      mobile?: string;
+    }>(req);
+    const idToken = String(body.firebaseIdToken || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const optionalMobile = sanitizeMobile(body.mobile || '');
+
+    if (!idToken) {
+      return jsonResponse({ error: 'Email verification token is missing.' }, 400);
+    }
+    if (!isStrongPassword(newPassword)) {
+      return jsonResponse(
+        {
+          error:
+            'New password must be at least 8 characters with uppercase, lowercase, number, and special character.',
+        },
+        400
+      );
+    }
+
+    const currentDb = await backend.getState();
+    if (currentDb.settings.passwordResetMode === 'admin') {
+      return jsonResponse(
+        {
+          error:
+            'Email verification mode is currently paused by Admin. Please submit an Admin Approval request instead.',
+        },
+        403
+      );
+    }
+
+    const projectId = extractFirebaseProjectIdFromEnv(backend.projectId, env);
+    if (!projectId) {
+      return jsonResponse(
+        {
+          error:
+            'Firebase project is not configured on the server yet. Admin can switch to Admin Request Mode as a backup.',
+        },
+        503
+      );
+    }
+
+    let verifiedEmail = '';
+    try {
+      const verified = await verifyFirebaseIdToken(idToken, projectId);
+      verifiedEmail = verified.email;
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Email verification failed.' },
+        401
+      );
+    }
+
+    const newPasswordHash = await hashPassword(newPassword);
+    const out = await backend.mutate((db) => {
+      if (db.settings.passwordResetMode === 'admin') {
+        return {
+          error:
+            'Email verification mode is currently paused by Admin. Please submit an Admin Approval request instead.',
+          status: 403 as const,
+        };
+      }
+      const matches = db.users.filter(
+        (u) =>
+          u.role === 'student' &&
+          String(u.email || '').trim().toLowerCase() === verifiedEmail
+      );
+      if (matches.length === 0) {
+        return {
+          error: `No student account is registered with verified email "${verifiedEmail}". Please verify the exact email used during registration.`,
+          status: 404 as const,
+        };
+      }
+
+      let user: StoredUser | undefined;
+      if (optionalMobile && /^\d{10}$/.test(optionalMobile)) {
+        user = matches.find((u) => u.mobile === optionalMobile);
+        if (!user) {
+          return {
+            error: 'Verified email and entered mobile number do not match the same student account.',
+            status: 400 as const,
+          };
+        }
+      } else if (matches.length > 1) {
+        return {
+          error:
+            'Multiple student accounts share this email. Please enter your 10-digit registered mobile number along with email verification.',
+          status: 409 as const,
+          needsMobile: true,
+        };
+      } else {
+        user = matches[0];
+      }
+
+      user.passwordHash = newPasswordHash;
+      const nowIso = new Date().toISOString();
+      const logEntry: StoredPasswordRequest = {
+        id: `PWD-EMAIL-${Date.now()}`,
+        studentId: user.id,
+        studentName: user.fullName,
+        mobile: user.mobile,
+        type: 'RECOVERY',
+        newPasswordHash,
+        status: 'APPROVED',
+        verifiedVia: 'FIREBASE_EMAIL',
+        createdAt: nowIso,
+        reviewedAt: nowIso,
+      };
+      db.passwordRequests.unshift(logEntry);
+      return {
+        status: 200 as const,
+        studentName: user.fullName,
+        mobile: user.mobile,
+        email: verifiedEmail,
+      };
+    });
+
+    if ('error' in out) {
+      return jsonResponse(
+        { error: out.error, ...(out.needsMobile ? { needsMobile: true } : {}) },
+        out.status
+      );
+    }
+
+    backend.onBroadcast?.('password_request');
+    return jsonResponse({
+      ok: true,
+      studentName: out.studentName,
+      mobile: out.mobile,
+      message: `Password updated successfully for ${out.studentName}! Ab aap naye password se login kar sakte hain.`,
     });
   }
 
@@ -3624,6 +3764,9 @@ export async function handleApiRequest(
       if (updates.socialTelegram !== undefined) db.settings.socialTelegram = updates.socialTelegram.trim();
       if (updates.socialWhatsapp !== undefined) db.settings.socialWhatsapp = updates.socialWhatsapp.trim();
       if (Array.isArray(updates.libraryGallery)) db.settings.libraryGallery = updates.libraryGallery;
+      if (updates.passwordResetMode === 'email' || updates.passwordResetMode === 'admin') {
+        db.settings.passwordResetMode = updates.passwordResetMode;
+      }
       return db.settings;
     });
     backend.onBroadcast?.('settings_updated');
@@ -4275,7 +4418,6 @@ export async function handleApiRequest(
       competitionRegistrations: db.competitionRegistrations || [],
       competitionStaffRegistrations: db.competitionStaffRegistrations || [],
       sacAuditLogs: (db.sacAuditLogs || []).slice(0, 200),
-      sacRoleAccounts: (db.sacRoleAccounts || []).map(({ passwordHash: _ph, ...pub }) => pub),
       staffPortalAccessInfo: {
         accessId:
           (env.STAFF_PORTAL_ACCESS_ID || '').trim().toUpperCase() ||
@@ -4501,8 +4643,28 @@ export async function handleApiRequest(
         target.sacCertificateSignatoryLeft = updates.sacCertificateSignatoryLeft.trim();
       if (updates.sacCertificateSignatoryRight !== undefined)
         target.sacCertificateSignatoryRight = updates.sacCertificateSignatoryRight.trim();
+      if (updates.sacCertificateMaxRank !== undefined) {
+        const parsedRank = Math.floor(Number(updates.sacCertificateMaxRank));
+        if (Number.isFinite(parsedRank) && parsedRank >= 1 && parsedRank <= 100) {
+          target.sacCertificateMaxRank = parsedRank;
+        }
+      }
       if (updates.sacSealText !== undefined)
         target.sacSealText = updates.sacSealText.trim();
+      if (updates.sacDonationEnabled !== undefined)
+        target.sacDonationEnabled = Boolean(updates.sacDonationEnabled);
+      if (updates.sacDonationShowInLibrary !== undefined)
+        target.sacDonationShowInLibrary = Boolean(updates.sacDonationShowInLibrary);
+      if (updates.sacDonationQrUrl !== undefined) {
+        const trimmed = updates.sacDonationQrUrl ? String(updates.sacDonationQrUrl).trim() : '';
+        target.sacDonationQrUrl = trimmed && isValidUploadOrUrl(trimmed) ? trimmed : null;
+      }
+      if (updates.sacDonationUpiId !== undefined)
+        target.sacDonationUpiId = updates.sacDonationUpiId.trim();
+      if (updates.sacDonationTitle !== undefined)
+        target.sacDonationTitle = updates.sacDonationTitle.trim();
+      if (updates.sacDonationNote !== undefined)
+        target.sacDonationNote = updates.sacDonationNote.trim();
       return target;
     });
     backend.onBroadcast?.('cafe_settings_updated');
@@ -4625,9 +4787,9 @@ export async function handleApiRequest(
         return jsonResponse({ error: 'Invalid verification status.' }, 400);
       }
       const remarks = String(body.remarks || '').trim();
-      if ((nextStatus === 'REJECTED' || nextStatus === 'CORRECTION_REQUIRED') && !remarks) {
+      if (nextStatus === 'CORRECTION_REQUIRED' && !remarks) {
         return jsonResponse(
-          { error: 'Please enter remarks explaining the reason for Rejection or Correction Required.' },
+          { error: 'Please enter remarks explaining what correction is required.' },
           400
         );
       }
@@ -4635,7 +4797,9 @@ export async function handleApiRequest(
       const actorRole: SacAdminRole = body.actorRole || 'VERIFICATION_OFFICER';
 
       const out = await backend.mutate((db) => {
-        const rec = (db.competitionRegistrations || []).find((r) => r.id === verifyMatch.id);
+        const rec = (db.competitionRegistrations || []).find(
+          (r) => r.id === verifyMatch.id || r.registrationNo === verifyMatch.id
+        );
         if (!rec) return null;
         const nowIso = new Date().toISOString();
         rec.verificationStatus = nextStatus;
@@ -4648,13 +4812,21 @@ export async function handleApiRequest(
         rec.verifiedAt = nowIso;
         rec.updatedAt = nowIso;
         if (!Array.isArray(rec.verificationHistory)) rec.verificationHistory = [];
-        rec.verificationHistory.unshift({
+        const historyEntry: NonNullable<CompetitionRegistration['verificationHistory']>[number] = {
           at: nowIso,
           by: actor,
-          action: `Status updated to ${nextStatus.replace(/_/g, ' ')}`,
+          action:
+            nextStatus === 'APPROVED'
+              ? 'Application verified & approved'
+              : nextStatus === 'REJECTED'
+                ? 'Application declined'
+                : `Status updated to ${nextStatus.replace(/_/g, ' ')}`,
           status: nextStatus,
-          remarks: remarks || undefined,
-        });
+        };
+        if (remarks) {
+          historyEntry.remarks = remarks;
+        }
+        rec.verificationHistory.unshift(historyEntry);
         appendSacAuditLog(db, {
           actor,
           role: actorRole,
@@ -4945,11 +5117,34 @@ export async function handleApiRequest(
       studentId?: string;
       certificateType?: SacCertificateType;
       certificatePosition?: string;
+      maxRank?: number;
       actorName?: string;
     }>(req);
 
+    const formatOrdinalRank = (n: number): string => {
+      const mod100 = n % 100;
+      if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+      const mod10 = n % 10;
+      if (mod10 === 1) return `${n}st`;
+      if (mod10 === 2) return `${n}nd`;
+      if (mod10 === 3) return `${n}rd`;
+      return `${n}th`;
+    };
+
     const result = await backend.mutate((db) => {
       const cfg = db.cafeSettings || defaultCyberCafeSettings();
+      const requestedMax = body.maxRank !== undefined ? Math.floor(Number(body.maxRank)) : NaN;
+      const effectiveMaxRank =
+        Number.isFinite(requestedMax) && requestedMax >= 1 && requestedMax <= 100
+          ? requestedMax
+          : cfg.sacCertificateMaxRank && cfg.sacCertificateMaxRank >= 1
+            ? Math.floor(cfg.sacCertificateMaxRank)
+            : 5;
+      if (Number.isFinite(requestedMax) && requestedMax >= 1 && requestedMax <= 100) {
+        cfg.sacCertificateMaxRank = requestedMax;
+        db.cafeSettings = cfg;
+      }
+
       const yearStr = String(cfg.competitionYear || getIstDate().slice(0, 4)).replace(/\D/g, '') || '2026';
       if (typeof db.competitionCertificateCounter !== 'number' || db.competitionCertificateCounter < 1) {
         db.competitionCertificateCounter = 1;
@@ -4977,7 +5172,7 @@ export async function handleApiRequest(
         rec.certificatePosition =
           position ||
           (type === 'WINNER' && rec.classRank
-            ? `Rank #${rec.classRank} (Class ${rec.className})`
+            ? `${formatOrdinalRank(rec.classRank)} Position · Class ${rec.className}`
             : type === 'MERIT'
               ? `Merit Holder (${rec.percentage ?? 0}%)`
               : 'Participant');
@@ -4992,23 +5187,23 @@ export async function handleApiRequest(
         }
       } else if (body.mode === 'bulk_winners') {
         for (const r of regs) {
-          if (r.classRank && r.classRank <= 3 && r.examAttendance !== 'ABSENT') {
+          if (r.classRank && r.classRank <= effectiveMaxRank && r.examAttendance !== 'ABSENT') {
             assignCert(
               r,
               'WINNER',
-              `${r.classRank === 1 ? '1st' : r.classRank === 2 ? '2nd' : '3rd'} Position · Class ${r.className}`
+              `${formatOrdinalRank(r.classRank)} Position · Class ${r.className}`
             );
           }
         }
       } else if (body.mode === 'bulk_merit') {
         for (const r of regs) {
           if (r.qualified && r.examAttendance !== 'ABSENT') {
-            const isTop3 = Boolean(r.classRank && r.classRank <= 3);
+            const isWinnerRank = Boolean(r.classRank && r.classRank <= effectiveMaxRank);
             assignCert(
               r,
-              isTop3 ? 'WINNER' : 'MERIT',
-              isTop3
-                ? `${r.classRank === 1 ? '1st' : r.classRank === 2 ? '2nd' : '3rd'} Position · Class ${r.className}`
+              isWinnerRank ? 'WINNER' : 'MERIT',
+              isWinnerRank && r.classRank
+                ? `${formatOrdinalRank(r.classRank)} Position · Class ${r.className}`
                 : `Merit Certificate · Class ${r.className} (Rank #${r.classRank || '-'})`
             );
           }
@@ -5028,122 +5223,13 @@ export async function handleApiRequest(
         actor: body.actorName || authRes.auth?.user.fullName || 'Result Manager',
         role: 'RESULT_MANAGER',
         action: 'CERTIFICATES_ISSUED',
-        details: `Issued/updated ${issued} certificate(s) via ${body.mode || 'bulk_present'}.`,
+        details: `Issued/updated ${issued} certificate(s) via ${body.mode || 'bulk_present'} (top ${effectiveMaxRank}).`,
       });
-      return { issued };
+      return { issued, maxRank: effectiveMaxRank };
     });
 
     backend.onBroadcast?.('competition_updated');
     return jsonResponse({ ok: true, ...result });
-  }
-
-  // Admin: Manage SAC Role Accounts (5 Restricted Roles)
-  if (method === 'POST' && pathname === '/api/admin/competition/roles') {
-    const authRes = await requireCafeSacAdmin(req, backend);
-    if (authRes.errorResponse) return authRes.errorResponse;
-    const body = await readJsonBody<{
-      name?: string;
-      accessId?: string;
-      password?: string;
-      role?: SacAdminRole;
-    }>(req);
-    const name = String(body.name || '').trim();
-    const accessId = String(body.accessId || '').trim().toUpperCase();
-    const password = String(body.password || '').trim();
-    const validRoles: SacAdminRole[] = [
-      'SUPER_ADMIN',
-      'REGISTRATION_MANAGER',
-      'VERIFICATION_OFFICER',
-      'EXAMINATION_MANAGER',
-      'RESULT_MANAGER',
-    ];
-    const role = body.role;
-    if (!name || name.length < 2) {
-      return jsonResponse({ error: 'Officer Name is required.' }, 400);
-    }
-    if (!/^[A-Z0-9_-]{4,32}$/.test(accessId)) {
-      return jsonResponse({ error: 'Access ID must be 4–32 letters/digits/-/_.' }, 400);
-    }
-    if (!password || password.length < 6) {
-      return jsonResponse({ error: 'Password must be at least 6 characters.' }, 400);
-    }
-    if (!role || !validRoles.includes(role)) {
-      return jsonResponse({ error: 'Select a valid Admin Role.' }, 400);
-    }
-
-    const passwordHash = await hashPassword(password);
-    const saved = await backend.mutate((db) => {
-      if (!Array.isArray(db.sacRoleAccounts)) db.sacRoleAccounts = [];
-      if (db.sacRoleAccounts.some((a) => a.accessId.toUpperCase() === accessId)) {
-        return null;
-      }
-      const account: StoredSacRoleAccount = {
-        id: `ROLE-${Date.now()}-${randomHex(2).toUpperCase()}`,
-        name,
-        accessId,
-        role,
-        active: true,
-        passwordHash,
-        createdAt: new Date().toISOString(),
-      };
-      db.sacRoleAccounts.unshift(account);
-      appendSacAuditLog(db, {
-        actor: authRes.auth?.user.fullName || 'Super Admin',
-        role: 'SUPER_ADMIN',
-        action: 'ROLE_CREATED',
-        targetId: accessId,
-        details: `Created ${role} account for ${name} (${accessId}).`,
-      });
-      const { passwordHash: _ph, ...pub } = account;
-      return pub;
-    });
-
-    if (!saved) {
-      return jsonResponse({ error: 'An officer with this Access ID already exists.' }, 409);
-    }
-    backend.onBroadcast?.('competition_updated');
-    return jsonResponse({ roleAccount: saved }, 201);
-  }
-
-  if (method === 'DELETE') {
-    const roleDelMatch = matchPath(pathname, '/api/admin/competition/roles/:id');
-    if (roleDelMatch) {
-      const authRes = await requireCafeSacAdmin(req, backend);
-      if (authRes.errorResponse) return authRes.errorResponse;
-      await backend.mutate((db) => {
-        const target = (db.sacRoleAccounts || []).find((a) => a.id === roleDelMatch.id);
-        db.sacRoleAccounts = (db.sacRoleAccounts || []).filter((a) => a.id !== roleDelMatch.id);
-        if (target) {
-          appendSacAuditLog(db, {
-            actor: authRes.auth?.user.fullName || 'Super Admin',
-            role: 'SUPER_ADMIN',
-            action: 'ROLE_DELETED',
-            targetId: target.accessId,
-            details: `Removed ${target.role} account (${target.name}).`,
-          });
-        }
-      });
-      backend.onBroadcast?.('competition_updated');
-      return jsonResponse({ ok: true });
-    }
-  }
-
-  // Admin: Verify SAC Role Officer Credentials (Switch Active Admin Role View)
-  if (method === 'POST' && pathname === '/api/admin/competition/roles/verify') {
-    const authRes = await requireCafeSacAdmin(req, backend);
-    if (authRes.errorResponse) return authRes.errorResponse;
-    const body = await readJsonBody<{ accessId?: string; password?: string }>(req);
-    const accessId = String(body.accessId || '').trim().toUpperCase();
-    const password = String(body.password || '');
-    const db = authRes.db;
-    const acc = (db.sacRoleAccounts || []).find(
-      (a) => a.active && a.accessId.toUpperCase() === accessId
-    );
-    if (!acc || !(await verifyPassword(password, acc.passwordHash))) {
-      return jsonResponse({ error: 'Invalid Role Officer Access ID or Password.' }, 401);
-    }
-    const { passwordHash: _ph, ...pub } = acc;
-    return jsonResponse({ roleAccount: pub });
   }
 
   // Admin: Full SAC Database JSON Backup Download

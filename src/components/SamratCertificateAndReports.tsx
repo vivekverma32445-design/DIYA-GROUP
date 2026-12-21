@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import QRCode from 'qrcode';
 import {
   Award,
   Download,
@@ -20,8 +19,11 @@ import type {
   LibrarySettings,
   SacCertificateType,
 } from '../types';
-import { EXAM_CONTROLLER_SIGN_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
-import { getSacDocBranding } from './SamratCompetitionDocuments';
+import {
+  getSacDocBranding,
+  SAC_ASHOKA_PILLAR_URL,
+  SAC_NEW_EMBLEM_URL,
+} from './SamratCompetitionDocuments';
 
 export interface SacCertificateOverrides {
   orgName?: string;
@@ -172,9 +174,7 @@ export async function renderCertificateToCanvas(
   const branding = getSacDocBranding(cafeSettings, settings);
   const orgName = (overrides?.orgName || branding.orgName || 'सम्राट अशोक क्लब').trim();
   const branchText = (overrides?.branchText || branding.branchText || 'शाखा अशोक विहार देवकली').trim();
-  const logoSrc = overrides?.logoUrl || branding.logoUrl || SAMRAT_CLUB_LOGO_URL;
-  const certNo =
-    overrides?.certificateNumber || reg.certificateNumber || `SAC-CERT-${reg.registrationNo}`;
+  const logoSrc = overrides?.logoUrl || cafeSettings.sacCustomLogoUrl || SAC_NEW_EMBLEM_URL;
   const certType = overrides?.certificateType || reg.certificateType;
   const certInfo = formatCertTypeTitle(certType);
   const compTitle = (overrides?.competitionName || getCompetitionLabel(reg, cafeSettings)).trim();
@@ -186,11 +186,6 @@ export async function renderCertificateToCanvas(
     0.35,
     Math.max(0.08, overrides?.watermarkOpacity ?? branding.watermarkOpacity ?? 0.16)
   );
-  const signatoryLeft =
-    overrides?.signatoryLeft || cafeSettings.sacCertificateSignatoryLeft || 'Exam Controller';
-  const signatoryRight =
-    overrides?.signatoryRight || cafeSettings.sacCertificateSignatoryRight || 'Club President / Convener';
-  const sealText = overrides?.sealText || branding.sealText || 'सम्राट अशोक क्लब · अधिकृत मुहर';
   const footerCafeName = overrides?.footerCafeName || branding.footerCafeName;
   const footerContact = overrides?.footerContact || branding.footerContact;
   const footerLogoUrl = overrides?.footerLogoUrl || branding.footerLogoUrl;
@@ -238,36 +233,77 @@ export async function renderCertificateToCanvas(
     ctx.restore();
   }
 
-  // Top Header Logo (left side)
+  // Top Header Emblem Logo (left side, aspect-preserving)
   if (logoImg) {
-    ctx.drawImage(logoImg, 126, 102, 152, 152);
-  }
-
-  // Student Photo (Top Right, optional if present)
-  const photoImg = await loadCanvasImage(reg.photoUrl);
-  if (photoImg) {
+    const lBoxX = 116;
+    const lBoxY = 98;
+    const lBoxW = 178;
+    const lBoxH = 178;
+    const lRatio = logoImg.width / Math.max(1, logoImg.height);
+    let lw = lBoxW;
+    let lh = lBoxH;
+    if (lRatio > 1) {
+      lh = lBoxW / lRatio;
+    } else {
+      lw = lBoxH * lRatio;
+    }
     ctx.save();
-    ctx.strokeStyle = '#8B1E1E';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(W - 275, 102, 142, 170);
-    ctx.drawImage(photoImg, W - 271, 106, 134, 162);
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.drawImage(logoImg, lBoxX + (lBoxW - lw) / 2, lBoxY + (lBoxH - lh) / 2, lw, lh);
     ctx.restore();
   }
 
-  // Auto-fit Organisation Name (Aparajita + serif fallback)
+  // Registration Number (Top-Right, matching Official Letter Pad)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#7F1D1D';
+  ctx.font = 'bold 24px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('रजि० नं०:-373', W - 106, 114);
+
+  // Top-Right Golden Ashoka Stambh Pillar (clean transparent PNG, tall & balanced)
+  const pillarImg = await loadCanvasImage(SAC_ASHOKA_PILLAR_URL);
+  if (pillarImg) {
+    const pBoxX = W - 278;
+    const pBoxY = 122;
+    const pBoxW = 160;
+    const pBoxH = 190;
+    const pRatio = pillarImg.width / Math.max(1, pillarImg.height);
+    const pBoxRatio = pBoxW / pBoxH;
+    let pw = pBoxW;
+    let ph = pBoxH;
+    if (pRatio > pBoxRatio) {
+      ph = pBoxW / pRatio;
+    } else {
+      pw = pBoxH * pRatio;
+    }
+    ctx.save();
+    ctx.shadowColor = 'rgba(120, 53, 15, 0.25)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.drawImage(pillarImg, pBoxX + (pBoxW - pw) / 2, pBoxY + (pBoxH - ph) / 2, pw, ph);
+    ctx.restore();
+  }
+
+  // Auto-fit BIG Organisation Name (Aparajita + serif fallback)
   ctx.textAlign = 'center';
   ctx.fillStyle = '#8B1E1E';
-  let orgFontSize = 58;
+  let orgFontSize = 94;
   ctx.font = `bold ${orgFontSize}px "Aparajita", "Noto Serif Devanagari", Georgia, serif`;
-  while (ctx.measureText(orgName).width > W - 620 && orgFontSize > 32) {
+  while (ctx.measureText(orgName).width > W - 620 && orgFontSize > 42) {
     orgFontSize -= 2;
     ctx.font = `bold ${orgFontSize}px "Aparajita", "Noto Serif Devanagari", Georgia, serif`;
   }
-  ctx.fillText(orgName, W / 2, 160);
+  ctx.save();
+  ctx.shadowColor = 'rgba(139, 30, 30, 0.16)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.fillText(orgName, W / 2, 174);
+  ctx.restore();
 
   ctx.fillStyle = '#0F2C5C';
-  ctx.font = 'bold 30px "Aparajita", "Noto Serif Devanagari", sans-serif';
-  ctx.fillText(branchText, W / 2, 206);
+  ctx.font = 'bold 34px "Aparajita", "Noto Serif Devanagari", sans-serif';
+  ctx.fillText(branchText, W / 2, 220);
 
   ctx.fillStyle = '#334155';
   let compFontSize = 23;
@@ -277,18 +313,18 @@ export async function renderCertificateToCanvas(
     compFontSize -= 1;
     ctx.font = `bold ${compFontSize}px sans-serif`;
   }
-  ctx.fillText(compBanner, W / 2, 248);
+  ctx.fillText(compBanner, W / 2, 258);
 
   // Decorative Ribbon Bar
   ctx.fillStyle = certInfo.accent;
-  ctx.fillRect(350, 276, W - 700, 64);
+  ctx.fillRect(350, 282, W - 700, 62);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 32px Georgia, serif';
-  ctx.fillText(certInfo.heading, W / 2, 319);
+  ctx.fillText(certInfo.heading, W / 2, 324);
 
   ctx.fillStyle = '#8B1E1E';
   ctx.font = 'bold 26px "Aparajita", "Noto Serif Devanagari", sans-serif';
-  ctx.fillText(certInfo.hindi, W / 2, 378);
+  ctx.fillText(certInfo.hindi, W / 2, 382);
 
   // Certificate Body Copy
   ctx.fillStyle = '#334155';
@@ -372,90 +408,143 @@ export async function renderCertificateToCanvas(
     );
   }
 
-  // Footer Row: QR Code (left), Official Seal (middle), Signatures (right)
-  const qrDataUrl = await QRCode.toDataURL(`SAC-VERIFY|${certNo}`, {
-    width: 180,
-    margin: 1,
-    color: { dark: '#0F2C5C', light: '#FFFFFF' },
-  });
-  const qrImg = await loadCanvasImage(qrDataUrl);
-  if (qrImg) {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(122, 855, 164, 164);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(122, 855, 164, 164);
-    ctx.drawImage(qrImg, 128, 861, 152, 152);
-  }
-
+  // Bottom Organizer Block + Date Frame + 3 Signatures (Matches 5th image layout)
   const displayIssueDate = overrides?.issueDate
     ? formatDisplayDate(overrides.issueDate)
-    : formatDisplayDate(reg.certificateIssuedAt || new Date().toISOString());
+    : reg.certificateIssuedAt
+    ? formatDisplayDate(reg.certificateIssuedAt)
+    : '';
 
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#334155';
-  ctx.font = 'bold 19px monospace';
-  ctx.fillText(`Certificate No: ${certNo}`, 304, 902);
-  ctx.font = '19px sans-serif';
-  ctx.fillText(`Issued On: ${displayIssueDate}`, 304, 938);
-  ctx.fillStyle = '#0B4F28';
-  ctx.font = 'bold 17px sans-serif';
-  ctx.fillText('Verified Official Certificate', 304, 974);
-  ctx.fillStyle = '#64748B';
-  ctx.font = '16px sans-serif';
-  ctx.fillText(`Exam Date: ${formatDisplayDate(cafeSettings.competitionExamDate)}`, 304, 1006);
+  // Subtle decorative gold/saffron divider bands just above the navy footer strip
+  const goldGrad = ctx.createLinearGradient(92, 0, W - 92, 0);
+  goldGrad.addColorStop(0, '#B45309');
+  goldGrad.addColorStop(0.25, '#F59E0B');
+  goldGrad.addColorStop(0.5, '#FDE68A');
+  goldGrad.addColorStop(0.75, '#F59E0B');
+  goldGrad.addColorStop(1, '#B45309');
+  ctx.fillStyle = goldGrad;
+  ctx.fillRect(92, H - 166, W - 184, 4);
+  ctx.fillRect(92, H - 157, W - 184, 4);
 
-  // Official Round Seal Stamp (centre-bottom)
-  ctx.save();
-  const sealX = 875;
-  const sealY = 942;
-  ctx.strokeStyle = '#8B1E1E';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(sealX, sealY, 64, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = '#C9962B';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(sealX, sealY, 54, 0, Math.PI * 2);
-  ctx.stroke();
-  if (logoImg) {
-    ctx.globalAlpha = 0.25;
-    ctx.drawImage(logoImg, sealX - 36, sealY - 36, 72, 72);
-    ctx.globalAlpha = 1;
-  }
+  // Center Organizer Block (आयोजक / सम्राट अशोक क्लब / शाखा...)
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#8B1E1E';
-  ctx.font = 'bold 13px sans-serif';
-  ctx.fillText(sealText.slice(0, 22), sealX, sealY + 4);
   ctx.fillStyle = '#0F2C5C';
-  ctx.font = 'bold 11px sans-serif';
-  ctx.fillText('OFFICIAL SEAL', sealX, sealY + 24);
+  ctx.font = 'bold 28px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('आयोजक', W / 2, 826);
+
+  ctx.font = 'bold 46px "Aparajita", "Noto Serif Devanagari", Georgia, serif';
+  ctx.fillText(orgName || 'सम्राट अशोक क्लब', W / 2, 870);
+
+  ctx.font = 'bold 27px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('शाखा अशोक विहार, देवकली, भदौरा', W / 2, 906);
+  ctx.fillText('गाजीपुर, उत्तर प्रदेश', W / 2, 938);
+
+  // Helper for rounded ornamental date frame
+  const drawRoundedRect = (
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number,
+    rad: number
+  ) => {
+    ctx.beginPath();
+    ctx.moveTo(rx + rad, ry);
+    ctx.lineTo(rx + rw - rad, ry);
+    ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+    ctx.lineTo(rx + rw, ry + rh - rad);
+    ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+    ctx.lineTo(rx + rad, ry + rh);
+    ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+    ctx.lineTo(rx, ry + rad);
+    ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+    ctx.closePath();
+  };
+
+  // Left Framed Date Box: दिनांक : ____________
+  const dbX = 114;
+  const dbY = 964;
+  const dbW = 368;
+  const dbH = 74;
+  ctx.save();
+  drawRoundedRect(dbX, dbY, dbW, dbH, 16);
+  ctx.fillStyle = 'rgba(255, 251, 235, 0.72)';
+  ctx.fill();
+  ctx.strokeStyle = '#C2410C';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  drawRoundedRect(dbX + 6, dbY + 6, dbW - 12, dbH - 12, 12);
+  ctx.strokeStyle = '#F59E0B';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Small ornamental diamond on right side of date box
+  ctx.fillStyle = '#D97706';
+  ctx.beginPath();
+  ctx.moveTo(dbX + dbW + 2, dbY + dbH / 2 - 12);
+  ctx.lineTo(dbX + dbW + 14, dbY + dbH / 2);
+  ctx.lineTo(dbX + dbW + 2, dbY + dbH / 2 + 12);
+  ctx.lineTo(dbX + dbW - 8, dbY + dbH / 2);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 
-  // Authorized Signatures (right)
-  const signImg = await loadCanvasImage(EXAM_CONTROLLER_SIGN_URL);
-  if (signImg) {
-    ctx.drawImage(signImg, W - 640, 875, 200, 74);
-  }
-  ctx.strokeStyle = '#334155';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0F2C5C';
+  ctx.font = 'bold 28px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('दिनांक :', dbX + 24, dbY + 46);
+  ctx.strokeStyle = '#0F2C5C';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(W - 655, 966);
-  ctx.lineTo(W - 415, 966);
-  ctx.moveTo(W - 365, 966);
-  ctx.lineTo(W - 120, 966);
+  ctx.moveTo(dbX + 124, dbY + 49);
+  ctx.lineTo(dbX + dbW - 26, dbY + 49);
   ctx.stroke();
+  if (displayIssueDate) {
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 23px sans-serif';
+    ctx.fillText(displayIssueDate, dbX + 232, dbY + 43);
+  }
 
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#0F2C5C';
-  ctx.font = 'bold 20px sans-serif';
-  ctx.fillText(signatoryLeft, W - 535, 998);
-  ctx.fillText(signatoryRight, W - 242, 998);
-  ctx.fillStyle = '#64748B';
-  ctx.font = '16px sans-serif';
-  ctx.fillText(orgName, W - 535, 1024);
-  ctx.fillText(branchText, W - 242, 1024);
+  // 3 Official Signature Columns matching 5th image
+  const sigCols = [
+    { cx: 690, title: 'मुख्य अतिथि', sub: orgName || 'सम्राट अशोक क्लब', showBlankParens: false },
+    { cx: 1082, title: 'परीक्षा नियंत्रक', sub: orgName || 'सम्राट अशोक क्लब', showBlankParens: true },
+    { cx: 1474, title: 'अध्यक्ष', sub: orgName || 'सम्राट अशोक क्लब', showBlankParens: false },
+  ];
+
+  for (const col of sigCols) {
+    ctx.strokeStyle = '#1E3A8A';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(col.cx - 148, 968);
+    ctx.lineTo(col.cx + 148, 968);
+    ctx.stroke();
+
+    // Small golden decorative diamond accent above centre column line
+    if (col.showBlankParens) {
+      ctx.fillStyle = '#D97706';
+      ctx.beginPath();
+      ctx.moveTo(col.cx, 956);
+      ctx.lineTo(col.cx + 10, 968);
+      ctx.lineTo(col.cx, 980);
+      ctx.lineTo(col.cx - 10, 968);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#0F2C5C';
+    ctx.font = 'bold 34px "Aparajita", "Noto Sans Devanagari", sans-serif';
+    ctx.fillText(col.title, col.cx, 1009);
+
+    ctx.font = 'bold 26px "Aparajita", "Noto Sans Devanagari", sans-serif';
+    ctx.fillText(col.sub, col.cx, 1043);
+
+    if (col.showBlankParens) {
+      ctx.font = 'bold 19px sans-serif';
+      ctx.fillText('( ___________________ )', col.cx, 1068);
+    }
+  }
 
   // Bottom DIYA'S CYBER CAFE Footer Bar inside inner border
   ctx.fillStyle = '#0F2C5C';

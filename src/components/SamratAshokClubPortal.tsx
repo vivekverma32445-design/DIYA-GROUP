@@ -28,7 +28,6 @@ import {
   Send,
   ShieldCheck,
   Sun,
-  Ticket,
   Trophy,
   Unlock,
   UserCheck,
@@ -360,7 +359,6 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   const [portalLoading, setPortalLoading] = useState(false);
   const [portalError, setPortalError] = useState('');
   const [portalStudent, setPortalStudent] = useState<CompetitionRegistration | null>(null);
-  const [portalAdmitAvailable, setPortalAdmitAvailable] = useState(false);
   const [corrMode, setCorrMode] = useState(false);
   const [corrForm, setCorrForm] = useState({
     fullName: '',
@@ -396,6 +394,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
   const [gateError, setGateError] = useState('');
 
   const [stfName, setStfName] = useState('');
+  const [stfMobile, setStfMobile] = useState('');
   const [stfBloodGroup, setStfBloodGroup] = useState('B+');
   const [stfRole, setStfRole] = useState(STAFF_ROLES[0]);
   const [stfCustomRole, setStfCustomRole] = useState('');
@@ -665,7 +664,6 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         }),
       });
       setPortalStudent(res.registration);
-      setPortalAdmitAvailable(res.admitCardAvailable);
       setCorrMode(false);
       setCorrForm({
         fullName: res.registration.fullName,
@@ -779,8 +777,13 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
     e.preventDefault();
     setStfError('');
     const effectiveRole = stfRole === 'अन्य (Custom)' ? stfCustomRole.trim() : stfRole.trim();
+    const cleanMobile = stfMobile.replace(/\D/g, '').slice(0, 10);
     if (!stfName.trim() || !effectiveRole || !stfAddress.trim() || !stfPhotoUrl) {
       setStfError('Please fill all details and upload a passport photo.');
+      return;
+    }
+    if (!/^\d{10}$/.test(cleanMobile)) {
+      setStfError('Please enter a valid 10-digit mobile number.');
       return;
     }
     setStfLoading(true);
@@ -790,6 +793,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         headers: { 'X-Staff-Access-Token': staffAccessToken },
         body: JSON.stringify({
           fullName: stfName.trim(),
+          mobile: cleanMobile,
           bloodGroup: stfBloodGroup,
           role: effectiveRole,
           address: stfAddress.trim(),
@@ -798,6 +802,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       });
       setStaffIdModal(res.staff);
       setStfName('');
+      setStfMobile('');
       setStfCustomRole('');
       setStfAddress('');
       setStfPhotoUrl('');
@@ -883,10 +888,10 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
               className="w-10 h-10 rounded-full object-contain bg-white border border-amber-300 p-0.5 shrink-0"
             />
             <div className="min-w-0">
-              <span className="font-aparajita text-base sm:text-lg font-extrabold leading-tight text-[#8B1E1E] dark:text-amber-300 block truncate">
+              <span className="font-aparajita text-[15px] sm:text-lg font-extrabold leading-tight text-[#8B1E1E] dark:text-amber-300 block">
                 {branding.orgName}
               </span>
-              <span className="font-aparajita text-[11px] sm:text-xs font-bold text-slate-600 dark:text-slate-400 block truncate">
+              <span className="font-aparajita text-[10px] sm:text-xs font-bold text-slate-600 dark:text-slate-400 block leading-tight">
                 {branding.branchText}
               </span>
             </div>
@@ -951,6 +956,37 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Official WhatsApp Group Join Banner (Admin editable in SAC Settings) */}
+        {(cafeSettings.sacSocialWhatsapp === undefined ||
+          cafeSettings.sacSocialWhatsapp.trim() !== '') && (
+          <a
+            href={
+              (cafeSettings.sacSocialWhatsapp || '').trim() ||
+              'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2'
+            }
+            target="_blank"
+            rel="noreferrer"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#14532D] via-[#15803D] to-[#16A34A] text-white px-4 py-3 shadow-sm hover:brightness-105 transition"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                <MessageCircle className="w-5 h-5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-extrabold leading-tight">
+                  {t('सम्राट अशोक क्लब आधिकारिक व्हाट्सऐप ग्रुप से जुड़ें', 'Join Official Samrat Ashok Club WhatsApp Group')}
+                </p>
+                <p className="text-[11px] text-emerald-50/90 leading-snug">
+                  {t('परीक्षा अपडेट, एडमिट कार्ड एवं रिज़ल्ट सूचना सबसे पहले पाएं।', 'Get instant updates on exams, admit cards & results.')}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white text-[#14532D] text-xs font-extrabold">
+              {t('ग्रुप ज्वाइन करें', 'Join Group')}
+            </span>
+          </a>
+        )}
+
         {/* ======================== TAB 1: APPLY & INFO ======================== */}
         {section === 'apply' && (
           <div className="space-y-6">
@@ -1060,8 +1096,8 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                     </p>
                     <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1">
                       {t(
-                        'आपकी A4 फॉर्म रसीद तैयार है। प्रवेश पत्र (Admit Card) एडमिन द्वारा प्रिंट/जारी किया जाएगा।',
-                        'Your A4 Form Submission Receipt is ready. Official Admit Card is issued/printed by Admin.'
+                        'आपकी आवेदन रसीद तैयार है। प्रवेश पत्र एडमिन द्वारा जारी किया जाएगा।',
+                        'Your application receipt is ready. Admit card will be issued by Admin.'
                       )}
                     </p>
                   </div>
@@ -1073,7 +1109,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                     className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    {t('A4 रसीद देखें / PDF', 'Open A4 Receipt')}
+                    {t('रसीद देखें', 'View Receipt')}
                   </button>
                   <a
                     href={buildWhatsAppUrl(
@@ -1087,6 +1123,21 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                     <MessageCircle className="w-4 h-4" />
                     WhatsApp
                   </a>
+                  {(cafeSettings.sacSocialWhatsapp === undefined ||
+                    cafeSettings.sacSocialWhatsapp.trim() !== '') && (
+                    <a
+                      href={
+                        (cafeSettings.sacSocialWhatsapp || '').trim() ||
+                        'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2'
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#14532D] hover:bg-[#15803D] text-white text-xs font-bold"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      {t('ग्रुप जुड़ें', 'Join Group')}
+                    </a>
+                  )}
                 </div>
               </div>
             )}
@@ -1122,16 +1173,21 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                 onSubmit={handleStudentSubmit}
                 className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-7 shadow-xs space-y-6"
               >
-                <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-                  <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                    {t('छात्र ऑनलाइन आवेदन फॉर्म', 'Student Competition Registration Form')}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {t(
-                      'सही जानकारी भरें। सबमिट करते ही A4 रसीद प्राप्त होगी। प्रवेश पत्र एडमिन द्वारा जारी किया जाएगा।',
-                      'Fill accurate details below. You will receive an A4 Submission Receipt instantly.'
-                    )}
-                  </p>
+                <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                      {t('छात्र ऑनलाइन आवेदन फॉर्म', 'Student Competition Registration Form')}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {t(
+                        'कृपया सभी विवरण सही-सही भरें।',
+                        'Please fill in all details accurately.'
+                      )}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs sm:text-sm font-extrabold text-[#7F1D1D] dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 px-3 py-1 rounded-xl">
+                    रजि० नं०:-373
+                  </span>
                 </div>
 
                 {regError && (
@@ -1576,7 +1632,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                   className="w-full py-3.5 rounded-2xl bg-[#8B1E1E] hover:bg-[#701616] text-white font-display text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-60"
                 >
                   {regLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  {t('आवेदन फॉर्म जमा करें व A4 रसीद प्राप्त करें', 'Submit Application & Get A4 Receipt')}
+                  {t('आवेदन फॉर्म जमा करें', 'Submit Application Form')}
                 </button>
               </form>
             )}
@@ -1586,17 +1642,17 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
         {/* ======================== TAB 2: MY RECEIPT & STATUS ======================== */}
         {section === 'receipt' && (
           <div className="space-y-6">
-            {/* Saved on this Device */}
+            {/* Saved Applications */}
             <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                    {t('इस डिवाइस से भरे गए आवेदन की रसीद', 'My Submitted Receipts (This Device)')}
+                    {t('मेरे आवेदन की रसीदें', 'My Applications')}
                   </h3>
                   <p className="text-xs text-slate-500">
                     {t(
-                      'केवल इसी फोन/कंप्यूटर से भरे गए फॉर्म की A4 रसीद यहाँ सुरक्षित रहती है।',
-                      'Privacy Protected: Only receipts submitted from this device appear here.'
+                      'आपके जमा किए गए आवेदन फॉर्म की रसीद यहाँ देखें।',
+                      'View and download receipts for your submitted applications.'
                     )}
                   </p>
                 </div>
@@ -1608,7 +1664,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                 </div>
               ) : deviceReceipts.length === 0 ? (
                 <p className="text-xs text-slate-500 py-6 text-center bg-slate-50 dark:bg-slate-800/50 rounded-2xl">
-                  {t('इस डिवाइस से अभी कोई फॉर्म सबमिट नहीं किया गया है। नीचे Registration ID से खोजें।', 'No form submitted on this device yet. Use Lookup below.')}
+                  {t('अभी कोई आवेदन उपलब्ध नहीं है। नीचे Registration ID से खोजें।', 'No applications found yet. Search using your Registration ID below.')}
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1641,7 +1697,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0B4F28] text-white text-[11px] font-bold cursor-pointer"
                             >
                               <FileText className="w-3 h-3" />
-                              A4 Receipt
+                              {t('रसीद देखें', 'View Receipt')}
                             </button>
                             <a
                               href={buildWhatsAppUrl(
@@ -1750,22 +1806,11 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
                     >
                       <FileText className="w-3.5 h-3.5" />
-                      Download A4 Receipt
+                      Download Receipt
                     </button>
-                    {portalAdmitAvailable ? (
-                      <button
-                        type="button"
-                        onClick={() => setDocModal({ open: true, mode: 'admit', reg: portalStudent })}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                      >
-                        <Ticket className="w-3.5 h-3.5" />
-                        Download Admit Card
-                      </button>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-slate-500 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800">
-                        Admit Card will be issued / printed by Admin
-                      </span>
-                    )}
+                    <span className="text-[11px] font-semibold text-slate-500 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+                      Admit Card will be printed &amp; distributed by Admin
+                    </span>
                     {portalStudent.certificateNumber && (
                       <button
                         type="button"
@@ -2042,7 +2087,9 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                   facebook: cafeSettings.sacSocialFacebook,
                   instagram: cafeSettings.sacSocialInstagram,
                   telegram: cafeSettings.sacSocialTelegram,
-                  whatsapp: cafeSettings.sacSocialWhatsapp,
+                  whatsapp:
+                    (cafeSettings.sacSocialWhatsapp || '').trim() ||
+                    'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2',
                 }}
               />
             </section>
@@ -2163,6 +2210,15 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                         onChange={(e) => setStfName(e.target.value)}
                         placeholder="Member Full Name *"
                         className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                      <input
+                        type="tel"
+                        required
+                        maxLength={10}
+                        value={stfMobile}
+                        onChange={(e) => setStfMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                        placeholder="10-Digit Mobile Number *"
+                        className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                       />
                       <CustomSelect
                         value={stfBloodGroup}

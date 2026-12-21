@@ -66,6 +66,7 @@ export interface LibrarySettings {
   socialTelegram?: string;
   socialWhatsapp?: string;
   libraryGallery?: PublicGalleryItem[];
+  passwordResetMode?: 'email' | 'admin';
 }
 
 export interface PublicUser {
@@ -246,6 +247,7 @@ export interface PasswordRequest {
   mobile: string;
   type: 'CHANGE' | 'RECOVERY';
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  verifiedVia?: 'ADMIN' | 'FIREBASE_EMAIL';
   createdAt: string;
   reviewedAt: string | null;
 }
@@ -465,7 +467,14 @@ export interface CyberCafeSettings {
   sacActiveCompetitionId?: string;
   sacCertificateSignatoryLeft?: string;
   sacCertificateSignatoryRight?: string;
+  sacCertificateMaxRank?: number;
   sacSealText?: string;
+  sacDonationEnabled?: boolean;
+  sacDonationShowInLibrary?: boolean;
+  sacDonationQrUrl?: string | null;
+  sacDonationUpiId?: string;
+  sacDonationTitle?: string;
+  sacDonationNote?: string;
   competitionHeading?: string;
   competitionYear?: string;
   competitionTitle: string;

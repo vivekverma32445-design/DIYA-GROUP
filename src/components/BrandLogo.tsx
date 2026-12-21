@@ -50,7 +50,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       ? "DIYA'S GROUP Logo"
       : variant === 'cyber'
       ? "Diya's Cyber Cafe Logo"
-      : "Diya's Digital Library Logo";
+      : "Diya's The Vision Digital Library Logo";
 
   if (!imgFailed) {
     return (

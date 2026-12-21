@@ -7,6 +7,7 @@ import { BrandLogo, DEFAULT_LIBRARY_LOGO_URL } from './components/BrandLogo';
 import { CyberCafePortal } from './components/CyberCafePortal';
 import { CyberCafeSamratAdminConsole } from './components/CyberCafeSamratAdminConsole';
 import { OfflineIndicator } from './components/PwaControls';
+import { SacDonationWidget } from './components/SacDonationWidget';
 import { SamratAshokClubPortal } from './components/SamratAshokClubPortal';
 import { SplashScreen } from './components/SplashScreen';
 import { SponsorshipPopupModal } from './components/SponsorshipPopupModal';
@@ -48,7 +49,7 @@ const MUTED_SPONSORS_KEY = 'vdl_muted_sponsors_v1';
 type AppView = PersistedAppView;
 
 const FALLBACK_SETTINGS: LibrarySettings = {
-  libraryName: "Diya's Digital Library",
+  libraryName: "Diya's The Vision Digital Library",
   tagline: 'Focused Self-Study & Digital Learning Sanctuary',
   address: 'Near Bhaduara Petrol Pump, Bhaduara, Ghazipur (UP)',
   primaryMobile: '+91 9161417198',
@@ -62,6 +63,7 @@ const FALLBACK_SETTINGS: LibrarySettings = {
   registrationQrPayload: 'VISION-LIB-BHW-REGISTER',
   customLogoUrl: DEFAULT_LIBRARY_LOGO_URL,
   facilityCardUrl: '/default-facility-card.svg',
+  passwordResetMode: 'email',
 };
 
 const FALLBACK_CAFE_SETTINGS: CyberCafeSettings = {
@@ -92,6 +94,10 @@ const FALLBACK_CAFE_SETTINGS: CyberCafeSettings = {
   competitionFeeEnabled: false,
   competitionFeeAmount: 0,
   competitionResetEpoch: '1',
+  sacSocialWhatsapp: 'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2',
+  cyberCafeWhatsappGroupLink: 'https://chat.whatsapp.com/Jv1nv6YxgjuE5IiKPt02oS?s=cl&p=a&iam=2',
+  sacDonationEnabled: true,
+  sacDonationShowInLibrary: true,
 };
 
 function resolveAdminAppView(user?: PublicUser | null): AppView {
@@ -714,6 +720,15 @@ export default function App() {
         onDontShowAgain={handleMuteSponsorshipForever}
       />
       <OfflineIndicator />
+      {!booting &&
+        !isAdminPanelView &&
+        ((view !== 'student-app' && view !== 'student-auth') ||
+          cafeSettings.sacDonationShowInLibrary !== false) && (
+          <SacDonationWidget
+            cafeSettings={cafeSettings}
+            settings={settings}
+          />
+        )}
       <AnimatePresence>
         {showExitToast && (
           <motion.div

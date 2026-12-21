@@ -221,7 +221,10 @@ async function renderReceiptToCanvas(
   ctx.lineTo(W - 14, 142);
   ctx.stroke();
 
-  const headerName = settings.libraryName || "Diya's The Vision Digital Library";
+  const headerName =
+    !settings.libraryName || settings.libraryName === "Diya's Digital Library"
+      ? "Diya's The Vision Digital Library"
+      : settings.libraryName;
   const cleanPhone = settings.primaryMobile.replace(/^\+91\s*/, '').trim();
   const headerLogoSrc = settings.customLogoUrl || HEADER_EMBLEM_URL;
   const headerEmblemImg = await loadImageElement(headerLogoSrc);
@@ -502,8 +505,11 @@ export async function renderReceiptToPdfBlob(
   doc.setProperties({
     title: fileName.replace(/\.pdf$/i, ''),
     subject: `Official Library Fee Receipt — ${payment.studentName} (${formatSeatCode(payment.seatNumber)})`,
-    author: settings.libraryName || "Diya's Digital Library",
-    creator: "Diya's Digital Library",
+    author:
+      !settings.libraryName || settings.libraryName === "Diya's Digital Library"
+        ? "Diya's The Vision Digital Library"
+        : settings.libraryName,
+    creator: "Diya's The Vision Digital Library",
   });
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -585,8 +591,11 @@ export async function downloadBulkReceiptsPdf(
   doc.setProperties({
     title: fileName.replace(/\.pdf$/i, ''),
     subject: `Bulk Official Fee Receipts — ${settings.libraryName}`,
-    author: settings.libraryName || "Diya's Digital Library",
-    creator: "Diya's Digital Library",
+    author:
+      !settings.libraryName || settings.libraryName === "Diya's Digital Library"
+        ? "Diya's The Vision Digital Library"
+        : settings.libraryName,
+    creator: "Diya's The Vision Digital Library",
   });
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -694,7 +703,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const timing = shift ? `${shift.startTime} – ${shift.endTime}` : 'As per schedule';
   const studentPhoto = payment?.studentPhotoUrl || fallbackPhotoUrl || null;
   const cleanPhone = settings.primaryMobile.replace(/^\+91\s*/, '').trim();
-  const headerBrandName = settings.libraryName || "Diya's The Vision Digital Library";
+  const headerBrandName =
+    !settings.libraryName || settings.libraryName === "Diya's Digital Library"
+      ? "Diya's The Vision Digital Library"
+      : settings.libraryName;
   const headerLogoSrc = settings.customLogoUrl || HEADER_EMBLEM_URL;
   const watermarkLogoSrc = settings.watermarkLogoUrl || RECEIPT_WATERMARK_URL;
   const watermarkOpacity = Math.max(0.05, Math.min(0.4, Number(settings.watermarkOpacity ?? 0.18)));
@@ -951,7 +963,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                       Authorized Signatory
                     </p>
                     <p className="relative z-10 text-[10px] font-semibold text-slate-700 mt-1">
-                      {settings.libraryName}
+                      {headerBrandName}
                     </p>
                   </div>
                 </div>
@@ -962,7 +974,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             <div className="px-4 sm:px-6 py-3.5 space-y-2.5 print:hidden bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                  PDF / Print Size:
+                  Print Size:
                 </span>
                 <div className="flex items-center gap-1.5">
                   {(['A4', 'A5', '4x6'] as const).map((sz) => (

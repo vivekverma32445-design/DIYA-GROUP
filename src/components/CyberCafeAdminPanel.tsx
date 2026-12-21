@@ -732,7 +732,10 @@ export const CyberCafeAdminPanel: React.FC<CyberCafeAdminPanelProps> = ({
               </label>
               <input
                 type="url"
-                value={draft.cyberCafeWhatsappGroupLink || ''}
+                value={
+                  draft.cyberCafeWhatsappGroupLink ??
+                  'https://chat.whatsapp.com/Jv1nv6YxgjuE5IiKPt02oS?s=cl&p=a&iam=2'
+                }
                 onChange={(e) => setDraft({ ...draft, cyberCafeWhatsappGroupLink: e.target.value })}
                 placeholder="https://chat.whatsapp.com/..."
                 className="w-full px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"

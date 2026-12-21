@@ -282,7 +282,7 @@ export function isSeatAllowedForGender(
 
 export function defaultSettings(): LibrarySettings {
   return {
-    libraryName: "Diya's Digital Library",
+    libraryName: "Diya's The Vision Digital Library",
     tagline: 'Peaceful Self-Study Sanctuary',
     address: 'Near Bhaduara Petrol Pump, Bhaduara, Ghazipur (UP)',
     primaryMobile: '+91 9161417198',
@@ -319,6 +319,7 @@ export function defaultSettings(): LibrarySettings {
     socialTelegram: '',
     socialWhatsapp: '',
     libraryGallery: [],
+    passwordResetMode: 'email',
   };
 }
 
@@ -336,7 +337,7 @@ export function defaultCyberCafeSettings(): CyberCafeSettings {
     facebookLink: '',
     instagramLink: '',
     telegramLink: '',
-    cyberCafeWhatsappGroupLink: '',
+    cyberCafeWhatsappGroupLink: 'https://chat.whatsapp.com/Jv1nv6YxgjuE5IiKPt02oS?s=cl&p=a&iam=2',
     cafeSocialYoutube: '',
     cafeSocialTwitter: '',
     cafeSocialFacebook: '',
@@ -749,7 +750,7 @@ export async function createSeedDatabase(env: RuntimeEnv = {}): Promise<Database
   const announcements = [
     {
       id: 'ANN-1001',
-      title: "Welcome to Diya's Digital Library",
+      title: "Welcome to Diya's The Vision Digital Library",
       message:
         'High-speed 5G Wi-Fi, chilled RO water, and silent AC study cabins are active across all 5 shifts.',
       category: 'Notice' as const,
@@ -820,8 +821,11 @@ export async function applyDbMigrations(
       parsed.settings.libraryHours = '24/7 Support';
       migrated = true;
     }
-    if (parsed.settings.libraryName === 'The Vision Digital Library') {
-      parsed.settings.libraryName = "Diya's Digital Library";
+    if (
+      parsed.settings.libraryName === 'The Vision Digital Library' ||
+      parsed.settings.libraryName === "Diya's Digital Library"
+    ) {
+      parsed.settings.libraryName = "Diya's The Vision Digital Library";
       migrated = true;
     }
     const defLib = defaultSettings();

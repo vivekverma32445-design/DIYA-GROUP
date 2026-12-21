@@ -19,7 +19,7 @@ import type {
   LibrarySettings,
   SacCertificateType,
 } from '../types';
-import { getSacDocBranding } from './SamratCompetitionDocuments';
+import { getSacDocBranding, SAC_NEW_EMBLEM_URL } from './SamratCompetitionDocuments';
 import {
   downloadBulkCertificatesPdf,
   downloadCertificatePdf,
@@ -42,10 +42,22 @@ function loadCanvasImage(src?: string | null): Promise<HTMLImageElement | null> 
 // 1. EDITABLE CERTIFICATE STUDIO (SINGLE + LIVE PREVIEW + BULK SELECTED)
 // =========================================================================
 
+function formatOrdinalPosition(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const mod10 = n % 10;
+  if (mod10 === 1) return `${n}st`;
+  if (mod10 === 2) return `${n}nd`;
+  if (mod10 === 3) return `${n}rd`;
+  return `${n}th`;
+}
+
 interface SacEditableCertificateStudioProps {
   registrations: CompetitionRegistration[];
   cafeSettings: CyberCafeSettings;
   settings: LibrarySettings;
+  maxRank?: number;
+  onChangeMaxRank?: (nextMaxRank: number) => void;
   showToast: (type: 'ok' | 'err', text: string) => void;
 }
 
@@ -53,17 +65,29 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
   registrations,
   cafeSettings,
   settings,
+  maxRank: controlledMaxRank,
+  onChangeMaxRank,
   showToast,
 }) => {
   const branding = useMemo(
     () => getSacDocBranding(cafeSettings, settings),
     [cafeSettings, settings]
   );
+  const [localMaxRank, setLocalMaxRank] = useState<number>(() =>
+    cafeSettings.sacCertificateMaxRank && cafeSettings.sacCertificateMaxRank >= 1
+      ? Math.floor(cafeSettings.sacCertificateMaxRank)
+      : 5
+  );
+  const maxRank = Math.max(5, controlledMaxRank ?? localMaxRank);
+  const rankOptions = useMemo(
+    () => Array.from({ length: maxRank }, (_, idx) => idx + 1),
+    [maxRank]
+  );
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [orgName, setOrgName] = useState(branding.orgName);
   const [branchText, setBranchText] = useState(branding.branchText);
-  const [logoUrl, setLogoUrl] = useState(branding.logoUrl);
+  const [logoUrl, setLogoUrl] = useState(cafeSettings.sacCustomLogoUrl || SAC_NEW_EMBLEM_URL);
   const [competitionName, setCompetitionName] = useState(branding.compTitle);
   const [studentName, setStudentName] = useState('AARAV KUSHWAHA');
   const [fatherName, setFatherName] = useState('Ramesh Kushwaha');
@@ -129,10 +153,15 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
     setFatherName(found.fatherName);
     setClassName(found.className);
     setSchoolName(found.schoolName);
-    setCertificateType(found.certificateType || (found.classRank && found.classRank <= 3 ? 'WINNER' : found.qualified ? 'MERIT' : 'PARTICIPATION'));
+    const isWinnerRank = Boolean(found.classRank && found.classRank <= maxRank);
+    setCertificateType(
+      found.certificateType || (isWinnerRank ? 'WINNER' : found.qualified ? 'MERIT' : 'PARTICIPATION')
+    );
     setRankPosition(
       found.certificatePosition ||
-        (found.classRank ? `Rank #${found.classRank} in Class ${found.className}` : 'Active Participation')
+        (found.classRank
+          ? `${formatOrdinalPosition(found.classRank)} Position · Class ${found.className}`
+          : 'Active Participation')
     );
   };
 
@@ -278,7 +307,7 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
               onClick={() => {
                 setOrgName(branding.orgName);
                 setBranchText(branding.branchText);
-                setLogoUrl(branding.logoUrl);
+                setLogoUrl(cafeSettings.sacCustomLogoUrl || SAC_NEW_EMBLEM_URL);
                 setCompetitionName(branding.compTitle);
                 setSealText(branding.sealText);
                 setWatermarkOpacity(branding.watermarkOpacity);
@@ -397,6 +426,69 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
             </div>
           </div>
 
+          {/* Default 1st to 5th Rank Selector + Expandable 6th, 7th... Positions */}
+          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                Select Rank / Position (Default: 1st–5th)
+              </span>
+              <div className="flex items-center gap-1">
+                {maxRank > 5 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Math.max(5, maxRank - 1);
+                      setLocalMaxRank(next);
+                      onChangeMaxRank?.(next);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-extrabold cursor-pointer"
+                    title="Remove last extra position"
+                  >
+                    − Remove {formatOrdinalPosition(maxRank)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = Math.min(50, maxRank + 1);
+                    setLocalMaxRank(next);
+                    onChangeMaxRank?.(next);
+                    const nextLabel = `${formatOrdinalPosition(next)} Position`;
+                    setRankPosition(nextLabel);
+                    setCertificateType('WINNER');
+                    showToast('ok', `Added ${nextLabel} to certificate positions.`);
+                  }}
+                  className="px-2.5 py-0.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-extrabold cursor-pointer"
+                >
+                  + Add {formatOrdinalPosition(maxRank + 1)}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {rankOptions.map((rankNum) => {
+                const label = `${formatOrdinalPosition(rankNum)} Position`;
+                const isSelected = rankPosition.toLowerCase().startsWith(formatOrdinalPosition(rankNum).toLowerCase());
+                return (
+                  <button
+                    key={rankNum}
+                    type="button"
+                    onClick={() => {
+                      setRankPosition(label);
+                      setCertificateType('WINNER');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#8B1E1E] text-white border-[#8B1E1E]'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
@@ -414,7 +506,7 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
             </div>
             <div>
               <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
-                Rank / Position
+                Rank / Position Text
               </label>
               <input
                 type="text"
@@ -678,10 +770,19 @@ export const SacEditableCertificateStudio: React.FC<SacEditableCertificateStudio
 // 2. A4 OFFICIAL LETTER PAD STUDIO (WITH CENTRE WATERMARK + CAFE FOOTER)
 // =========================================================================
 
+const SAC_LP_LEFT_DEOKALI_URL = '/assets/sac-lp-left-deokali.png';
+const SAC_LP_RIGHT_MANGALAM_URL = '/assets/sac-lp-right-mangalam.png';
+
 interface LetterPadData {
   orgName: string;
   branchText: string;
   logoUrl: string;
+  rightLogoUrl: string;
+  establishedText: string;
+  regNoText: string;
+  subtitleOrg: string;
+  centralOffice: string;
+  regionalOffice: string;
   tagline: string;
   refNo: string;
   date: string;
@@ -737,66 +838,144 @@ async function renderLetterPadToCanvas(data: LetterPadData): Promise<HTMLCanvasE
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, W, H);
 
-  // Outer Saffron / Crimson / Navy Accent Frame
+  // Outer Crimson / Gold Accent Top Strip
   ctx.fillStyle = '#8B1E1E';
-  ctx.fillRect(0, 0, W, 18);
+  ctx.fillRect(0, 0, W, 16);
   ctx.fillStyle = '#C9962B';
-  ctx.fillRect(0, 18, W, 7);
+  ctx.fillRect(0, 16, W, 6);
 
   // Subtle Inner Page Border
-  ctx.strokeStyle = '#E2E8F0';
+  ctx.strokeStyle = '#334155';
   ctx.lineWidth = 2;
-  ctx.strokeRect(36, 42, W - 72, H - 84);
+  ctx.strokeRect(32, 34, W - 64, H - 150);
 
-  // Top Header Band
-  const logoImg = await loadCanvasImage(data.logoUrl);
-  if (logoImg) {
-    ctx.drawImage(logoImg, 66, 62, 148, 148);
+  // Very subtle light grey/cream official header band matching reference letterhead
+  const headerGrad = ctx.createLinearGradient(0, 35, 0, 304);
+  headerGrad.addColorStop(0, '#F8FAFC');
+  headerGrad.addColorStop(1, '#FFFFFF');
+  ctx.fillStyle = headerGrad;
+  ctx.fillRect(34, 36, W - 68, 266);
+
+  // Top Header Corner Metadata (स्थापित : 1996 | रजि० नं०:-373)
+  ctx.fillStyle = '#7F1D1D';
+  ctx.font = 'bold 23px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(data.establishedText || 'स्थापित : 1996', 64, 74);
+  ctx.textAlign = 'right';
+  ctx.fillText(data.regNoText || 'रजि० नं०:-373', W - 64, 74);
+
+  // Helper to draw logo preserving aspect ratio centered inside box
+  const drawLogoFit = (
+    img: HTMLImageElement,
+    boxX: number,
+    boxY: number,
+    boxW: number,
+    boxH: number
+  ) => {
+    const ratio = img.width / Math.max(1, img.height);
+    let dw = boxW;
+    let dh = boxH;
+    if (ratio > boxW / boxH) {
+      dh = boxW / ratio;
+    } else {
+      dw = boxH * ratio;
+    }
+    ctx.drawImage(img, boxX + (boxW - dw) / 2, boxY + (boxH - dh) / 2, dw, dh);
+  };
+
+  // SWAPPED LOGOS (explicitly requested):
+  // LEFT logo = 2nd image (शाखा अशोक विहार देवकली)
+  // RIGHT logo = 3rd image (भवतु सब्ब मंगलं)
+  const [leftLogoImg, rightLogoImg] = await Promise.all([
+    loadCanvasImage(data.logoUrl || SAC_LP_LEFT_DEOKALI_URL),
+    loadCanvasImage(data.rightLogoUrl || SAC_LP_RIGHT_MANGALAM_URL),
+  ]);
+  if (leftLogoImg) {
+    drawLogoFit(leftLogoImg, 54, 86, 186, 200);
+  }
+  if (rightLogoImg) {
+    drawLogoFit(rightLogoImg, W - 240, 86, 186, 200);
   }
 
+  // Center Official Heading & Addresses (matches 4th image layout)
+  const maxCenterW = W - 500;
   ctx.textAlign = 'center';
+
+  // Big Maroon Heading: सम्राट अशोक क्लब
   ctx.fillStyle = '#8B1E1E';
-  let orgFont = 62;
+  let orgFont = 82;
   ctx.font = `bold ${orgFont}px "Aparajita", "Noto Serif Devanagari", Georgia, serif`;
-  while (ctx.measureText(data.orgName).width > W - 360 && orgFont > 34) {
+  while (ctx.measureText(data.orgName).width > maxCenterW && orgFont > 40) {
     orgFont -= 2;
     ctx.font = `bold ${orgFont}px "Aparajita", "Noto Serif Devanagari", Georgia, serif`;
   }
-  ctx.fillText(data.orgName, W / 2 + 44, 122);
+  ctx.fillText(data.orgName, W / 2, 134);
 
-  ctx.fillStyle = '#0F2C5C';
-  ctx.font = 'bold 34px "Aparajita", "Noto Serif Devanagari", sans-serif';
-  ctx.fillText(data.branchText, W / 2 + 44, 168);
+  // Subtitle: (राष्ट्र समर्पित संस्था)
+  ctx.fillStyle = '#0F172A';
+  let subFont = 38;
+  ctx.font = `bold ${subFont}px "Aparajita", "Noto Sans Devanagari", sans-serif`;
+  while (ctx.measureText(data.subtitleOrg).width > maxCenterW && subFont > 22) {
+    subFont -= 1;
+    ctx.font = `bold ${subFont}px "Aparajita", "Noto Sans Devanagari", sans-serif`;
+  }
+  ctx.fillText(data.subtitleOrg, W / 2, 180);
 
-  ctx.fillStyle = '#475569';
-  ctx.font = 'bold 19px sans-serif';
-  ctx.fillText(data.tagline, W / 2 + 44, 204);
+  // Central Office Address
+  ctx.fillStyle = '#1E293B';
+  let cFont = 22;
+  ctx.font = `bold ${cFont}px "Aparajita", "Noto Sans Devanagari", sans-serif`;
+  while (ctx.measureText(data.centralOffice).width > maxCenterW + 24 && cFont > 15) {
+    cFont -= 1;
+    ctx.font = `bold ${cFont}px "Aparajita", "Noto Sans Devanagari", sans-serif`;
+  }
+  ctx.fillText(data.centralOffice, W / 2, 224);
 
-  // Double Divider Line below Header
-  ctx.fillStyle = '#8B1E1E';
-  ctx.fillRect(58, 226, W - 116, 5);
+  // Regional Office Address (wraps neatly into 2 lines like reference)
+  ctx.font = 'bold 22px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  const regLines = wrapCanvasParagraph(ctx, data.regionalOffice, maxCenterW + 24);
+  if (regLines.length === 1) {
+    ctx.fillText(regLines[0], W / 2, 258);
+  } else {
+    ctx.fillText(regLines[0], W / 2, 254);
+    ctx.fillText(regLines.slice(1).join(' '), W / 2, 282);
+  }
+
+  // Bold Horizontal Crimson Divider Bar below Header (like 4th image)
+  ctx.fillStyle = '#B91C1C';
+  ctx.fillRect(50, 300, W - 100, 10);
   ctx.fillStyle = '#C9962B';
-  ctx.fillRect(58, 234, W - 116, 2);
+  ctx.fillRect(50, 312, W - 100, 2);
 
-  // Clearly Visible Centre SAC Watermark (Part A #9, Image 24)
-  if (logoImg) {
+  // Clearly Visible Centre SAC Watermark (using left logo)
+  if (leftLogoImg) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.32, Math.max(0.08, data.watermarkOpacity));
-    ctx.drawImage(logoImg, W / 2 - 260, H / 2 - 220, 520, 520);
+    const wmW = 480;
+    const wmH = (leftLogoImg.height / Math.max(1, leftLogoImg.width)) * wmW;
+    ctx.drawImage(leftLogoImg, W / 2 - wmW / 2, H / 2 - wmH / 2 + 40, wmW, wmH);
     ctx.restore();
   }
 
-  // Ref No & Date Row
+  // Ref No & Date Row (preserved cleanly below divider)
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 21px sans-serif';
-  ctx.fillText(`पत्रांक / Ref. No.: ${data.refNo || 'SAC/2026/001'}`, 72, 282);
+  ctx.fillText(`पत्रांक / Ref. No.: ${data.refNo || 'SAC/2026/001'}`, 72, 356);
   ctx.textAlign = 'right';
-  ctx.fillText(`दिनांक / Date: ${formatDisplayDate(data.date)}`, W - 72, 282);
+  ctx.fillText(`दिनांक / Date: ${formatDisplayDate(data.date)}`, W - 72, 356);
+
+  // Subtle horizontal rule beneath Ref/Date row
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(72, 372);
+  ctx.lineTo(W - 72, 372);
+  ctx.stroke();
 
   // Recipient Block
   ctx.textAlign = 'left';
-  let cursorY = 352;
+  let cursorY = 420;
   ctx.fillStyle = '#1E293B';
   ctx.font = 'bold 22px sans-serif';
   const recLines = wrapCanvasParagraph(ctx, data.recipient, W - 150);
@@ -895,10 +1074,16 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
     [cafeSettings, settings]
   );
 
-  const [orgName, setOrgName] = useState(branding.orgName);
-  const [branchText, setBranchText] = useState(branding.branchText);
-  const [logoUrl, setLogoUrl] = useState(branding.logoUrl);
-  const [tagline, setTagline] = useState('संगठन  ·  सेवा  ·  समर्पण  |  आधिकारिक पत्र-पैड (Official Letter Pad)');
+  const [orgName, setOrgName] = useState(branding.orgName || 'सम्राट अशोक क्लब');
+  const [branchText, setBranchText] = useState(branding.branchText || 'शाखा अशोक विहार देवकली');
+  const [logoUrl, setLogoUrl] = useState(SAC_LP_LEFT_DEOKALI_URL);
+  const [rightLogoUrl, setRightLogoUrl] = useState(SAC_LP_RIGHT_MANGALAM_URL);
+  const [establishedText, setEstablishedText] = useState('स्थापित : 1996');
+  const [regNoText, setRegNoText] = useState('रजि० नं०:-373');
+  const [subtitleOrg, setSubtitleOrg] = useState('(राष्ट्र समर्पित संस्था)');
+  const [centralOffice, setCentralOffice] = useState('केन्द्रीय कार्यालय:- सिद्धार्थ नगर, जमानियाँ, ग़ाज़ीपुर (उ०प्र०) भारत');
+  const [regionalOffice, setRegionalOffice] = useState('क्षेत्रीय कार्यालय:- शाखा अशोक विहार देवकली, भदौरा, ग़ाज़ीपुर (उ०प्र०) भारत');
+  const [tagline] = useState('संगठन  ·  सेवा  ·  समर्पण');
   const [refNo, setRefNo] = useState(`SAC/${new Date().getFullYear()}/01`);
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [recipient, setRecipient] = useState('सेवा में,\nप्रधानाचार्य / प्रबंधक महोदय,\nसमस्त विद्यालय, देवकली क्षेत्र, गाज़ीपुर (उ.प्र.)');
@@ -913,14 +1098,21 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
   const [previewUrl, setPreviewUrl] = useState('');
   const [rendering, setRendering] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState<'left' | 'right' | null>(null);
   const logoRef = useRef<HTMLInputElement>(null);
+  const rightLogoRef = useRef<HTMLInputElement>(null);
 
   const letterData: LetterPadData = useMemo(
     () => ({
       orgName,
       branchText,
       logoUrl,
+      rightLogoUrl,
+      establishedText,
+      regNoText,
+      subtitleOrg,
+      centralOffice,
+      regionalOffice,
       tagline,
       refNo,
       date,
@@ -938,6 +1130,12 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
       orgName,
       branchText,
       logoUrl,
+      rightLogoUrl,
+      establishedText,
+      regNoText,
+      subtitleOrg,
+      centralOffice,
+      regionalOffice,
       tagline,
       refNo,
       date,
@@ -1000,7 +1198,7 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
               A4 Official Letter Pad Builder
             </h3>
             <p className="text-[11px] text-slate-500">
-              Attractive A4 letterhead with centre SAC watermark &amp; official footer.
+              Official letterhead with dual swapped logos, centre watermark &amp; cafe footer.
             </p>
           </div>
           <button
@@ -1014,6 +1212,31 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
           >
             Blank Pad
           </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+              Established (Top-Left)
+            </label>
+            <input
+              type="text"
+              value={establishedText}
+              onChange={(e) => setEstablishedText(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+            />
+          </div>
+          <div>
+            <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+              Reg. No. (Top-Right)
+            </label>
+            <input
+              type="text"
+              value={regNoText}
+              onChange={(e) => setRegNoText(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1030,12 +1253,12 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
           </div>
           <div>
             <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
-              Branch / Address
+              Org Subtitle
             </label>
             <input
               type="text"
-              value={branchText}
-              onChange={(e) => setBranchText(e.target.value)}
+              value={subtitleOrg}
+              onChange={(e) => setSubtitleOrg(e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
             />
           </div>
@@ -1043,12 +1266,36 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
 
         <div>
           <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
-            Header Tagline
+            Central Office Line
           </label>
           <input
             type="text"
-            value={tagline}
-            onChange={(e) => setTagline(e.target.value)}
+            value={centralOffice}
+            onChange={(e) => setCentralOffice(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+          />
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+            Regional Office Line
+          </label>
+          <input
+            type="text"
+            value={regionalOffice}
+            onChange={(e) => setRegionalOffice(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+          />
+        </div>
+
+        <div>
+          <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
+            Footer Branch Name
+          </label>
+          <input
+            type="text"
+            value={branchText}
+            onChange={(e) => setBranchText(e.target.value)}
             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
           />
         </div>
@@ -1139,7 +1386,7 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
+        <div className="space-y-2.5 pt-1">
           <div>
             <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block mb-1">
               Centre Watermark ({Math.round(watermarkOpacity * 100)}%)
@@ -1154,7 +1401,7 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
               className="w-full accent-[#8B1E1E]"
             />
           </div>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               ref={logoRef}
               type="file"
@@ -1164,26 +1411,67 @@ export const SacLetterPadStudio: React.FC<SacLetterPadStudioProps> = ({
                 const f = e.target.files?.[0];
                 e.target.value = '';
                 if (!f) return;
-                setUploadingLogo(true);
+                setUploadingLogo('left');
                 try {
-                  const u = await compressAndUploadImage(f, 'sac-letterpad-logo', 720);
+                  const u = await compressAndUploadImage(f, 'sac-letterpad-left-logo', 720);
                   setLogoUrl(u);
-                  showToast('ok', 'Letter pad logo updated.');
+                  showToast('ok', 'Left logo updated.');
                 } catch (err) {
                   showToast('err', err instanceof Error ? err.message : 'Upload failed.');
                 } finally {
-                  setUploadingLogo(false);
+                  setUploadingLogo(null);
+                }
+              }}
+            />
+            <input
+              ref={rightLogoRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                setUploadingLogo('right');
+                try {
+                  const u = await compressAndUploadImage(f, 'sac-letterpad-right-logo', 720);
+                  setRightLogoUrl(u);
+                  showToast('ok', 'Right logo updated.');
+                } catch (err) {
+                  showToast('err', err instanceof Error ? err.message : 'Upload failed.');
+                } finally {
+                  setUploadingLogo(null);
                 }
               }}
             />
             <button
               type="button"
-              disabled={uploadingLogo}
+              disabled={uploadingLogo !== null}
               onClick={() => logoRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 text-[#8B1E1E] dark:text-amber-300 text-xs font-bold cursor-pointer"
             >
-              {uploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
-              Change Logo
+              {uploadingLogo === 'left' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
+              Left Logo
+            </button>
+            <button
+              type="button"
+              disabled={uploadingLogo !== null}
+              onClick={() => rightLogoRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 text-[#8B1E1E] dark:text-amber-300 text-xs font-bold cursor-pointer"
+            >
+              {uploadingLogo === 'right' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
+              Right Logo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLogoUrl(SAC_LP_LEFT_DEOKALI_URL);
+                setRightLogoUrl(SAC_LP_RIGHT_MANGALAM_URL);
+                showToast('ok', 'Reset to default official logos.');
+              }}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold cursor-pointer"
+            >
+              Reset Logos
             </button>
           </div>
         </div>

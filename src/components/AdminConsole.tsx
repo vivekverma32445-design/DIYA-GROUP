@@ -26,6 +26,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
   Megaphone,
   MessageCircle,
   MessageSquare,
@@ -172,6 +173,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   // Passwords Tab
   const [pwdFilter, setPwdFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
   const [pwdSearch, setPwdSearch] = useState('');
+  const [savingPwdMode, setSavingPwdMode] = useState(false);
 
   // Announcements & App-Wide Sponsorship Tab
   const [annSubFilter, setAnnSubFilter] = useState<'all' | 'sponsorships' | 'notices'>('all');
@@ -1159,7 +1161,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       daysLeft?: number | null;
       membershipStatus?: string | null;
     }) => {
-      const libraryName = settings.libraryName || "Diya's Digital Library";
+      const libraryName =
+        !settings.libraryName || settings.libraryName === "Diya's Digital Library"
+          ? "Diya's The Vision Digital Library"
+          : settings.libraryName;
       const seatLabel = opts.seatNumber ? `Seat ${formatSeatCode(opts.seatNumber)}` : 'library seat';
       const shiftPart = opts.shiftName ? ` (${opts.shiftName})` : '';
       const expDateLabel = opts.expiryDate ? formatFullDisplayDate(opts.expiryDate) : '';
@@ -1214,7 +1219,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <BrandLogo customLogoUrl={settings.customLogoUrl} variant="library" size="sm" />
             <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                {settings.libraryName}
+                {settings.libraryName === "Diya's Digital Library"
+                  ? "Diya's The Vision Digital Library"
+                  : settings.libraryName}
               </h1>
               <p className="text-[11px] font-medium text-[#0B4F28] dark:text-emerald-400 truncate">
                 DIYA&apos;S GROUP · Digital Library Admin Console
@@ -2161,6 +2168,120 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </p>
             </div>
 
+            {/* Dual-Mode Password Reset Switcher (Email Verification vs Admin Approval Backup) */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <ShieldCheck className="w-4 h-4 text-[#0B4F28] shrink-0" />
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      Forgot Password Reset Mode
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        (settings.passwordResetMode || 'email') === 'email'
+                          ? 'bg-[#EAF7EF] text-[#0B4F28] dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {(settings.passwordResetMode || 'email') === 'email'
+                        ? 'Email Mode Active'
+                        : 'Admin Backup Mode Active'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    {(settings.passwordResetMode || 'email') === 'email'
+                      ? 'Students reset password via free Firebase Email Verification / Google 1-Tap (zero SMS cost). This Admin Approval section stays saved as an instant backup.'
+                      : 'Students send Forgot Password requests here for manual Admin approval. Switch back to Email Verification anytime.'}
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={savingPwdMode || (settings.passwordResetMode || 'email') === 'email'}
+                  onClick={async () => {
+                    setSavingPwdMode(true);
+                    try {
+                      const res = await apiRequest<{ settings: LibrarySettings }>(
+                        '/api/admin/settings',
+                        {
+                          method: 'PUT',
+                          body: JSON.stringify({ passwordResetMode: 'email' }),
+                        }
+                      );
+                      setSettings(res.settings);
+                      showToast('ok', 'Switched to Firebase Email Verification Mode (Free)!');
+                    } catch (err) {
+                      showToast(
+                        'err',
+                        err instanceof Error ? err.message : 'Failed to switch password reset mode.'
+                      );
+                    } finally {
+                      setSavingPwdMode(false);
+                    }
+                  }}
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer disabled:cursor-default ${
+                    (settings.passwordResetMode || 'email') === 'email'
+                      ? 'bg-[#EAF7EF] dark:bg-emerald-950/40 border-[#0B4F28] text-[#0B4F28] dark:text-emerald-200'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#0B4F28]/50'
+                  }`}
+                >
+                  <Mail className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold">Email Verification (Free)</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      Google 1-Tap & Email link verification
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  disabled={savingPwdMode || (settings.passwordResetMode || 'email') === 'admin'}
+                  onClick={async () => {
+                    setSavingPwdMode(true);
+                    try {
+                      const res = await apiRequest<{ settings: LibrarySettings }>(
+                        '/api/admin/settings',
+                        {
+                          method: 'PUT',
+                          body: JSON.stringify({ passwordResetMode: 'admin' }),
+                        }
+                      );
+                      setSettings(res.settings);
+                      showToast('ok', 'Switched to Admin Approval Request Mode (Backup)!');
+                    } catch (err) {
+                      showToast(
+                        'err',
+                        err instanceof Error ? err.message : 'Failed to switch password reset mode.'
+                      );
+                    } finally {
+                      setSavingPwdMode(false);
+                    }
+                  }}
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer disabled:cursor-default ${
+                    (settings.passwordResetMode || 'email') === 'admin'
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-500 text-amber-900 dark:text-amber-200'
+                      : 'bg-[#F7FAF8] dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-amber-400'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold">Admin Approval (Backup)</p>
+                    <p className="text-[10px] opacity-80 mt-0.5">
+                      Requests appear below for manual approval
+                    </p>
+                  </div>
+                </button>
+              </div>
+              {savingPwdMode && (
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Updating mode...
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -2224,9 +2345,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
                             {pr.type === 'CHANGE' ? 'Change Password' : 'Forgot Password'}
                           </span>
+                          {pr.verifiedVia === 'FIREBASE_EMAIL' && (
+                            <span className="px-2 py-0.5 rounded-md bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 text-[10px] font-bold">
+                              Email Verified
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                          {pr.type === 'CHANGE'
+                          {pr.verifiedVia === 'FIREBASE_EMAIL'
+                            ? 'Password reset completed via Firebase Email Verification.'
+                            : pr.type === 'CHANGE'
                             ? 'User wants to change their portal password.'
                             : 'User requested a Forgot Password reset.'}
                         </p>
@@ -3418,7 +3546,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     </div>
                   ) : (
                     <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Auto-generated Dynamic QR encodes this UPI ID. Tap edit to change UPI ID or upload your own Payment QR image.
+                      Payments go directly to this UPI ID. Tap edit to update UPI ID or upload your own Payment QR image.
                     </p>
                   )}
                 </div>
@@ -4297,7 +4425,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               />
               <input
                 type="text"
-                placeholder="Set Login Password (leave blank for auto-generated)"
+                placeholder="Set Login Password (optional)"
                 value={newSt.password}
                 onChange={(e) => setNewSt({ ...newSt, password: e.target.value })}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
@@ -4459,7 +4587,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const text = `Diya's Digital Library Login\nName: ${generatedCreds.fullName}\nStudent Login ID: ${generatedCreds.studentLoginId}\nMobile: ${generatedCreds.mobile}\nPassword: ${generatedCreds.password}`;
+                  const text = `Diya's The Vision Digital Library Login\nName: ${generatedCreds.fullName}\nStudent Login ID: ${generatedCreds.studentLoginId}\nMobile: ${generatedCreds.mobile}\nPassword: ${generatedCreds.password}`;
                   navigator.clipboard?.writeText(text).catch(() => undefined);
                   showToast('ok', 'Login credentials copied!');
                 }}
@@ -6269,7 +6397,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   Custom Payment QR Code (Optional)
                 </p>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-                  Upload your PhonePe, Google Pay, Paytm, or Bank QR image to show directly on the student registration payment form. Leave empty to use the auto-generated dynamic UPI QR.
+                  Upload your PhonePe, Google Pay, Paytm, or Bank QR image to show on the registration payment form. Leave empty to show a standard UPI QR for your UPI ID.
                 </p>
               </div>
 
@@ -6286,7 +6414,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     className="text-[11px] font-bold text-[#D92D20] hover:underline flex items-center gap-1 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    Remove Custom QR (Use Dynamic UPI QR)
+                    Remove Custom QR (Use Default UPI QR)
                   </button>
                 </div>
               )}

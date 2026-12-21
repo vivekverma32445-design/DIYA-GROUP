@@ -8,7 +8,6 @@ import type {
   CyberCafeSettings,
   LibrarySettings,
   SacAuditLog,
-  SacRoleAccount,
   StaffPortalAccessInfo,
 } from '../types';
 import { CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
@@ -25,7 +24,6 @@ interface CyberCafeSamratHubAdminProps {
   staffList: CompetitionStaffRegistration[];
   staffPortalAccessInfo?: StaffPortalAccessInfo;
   sacAuditLogs?: SacAuditLog[];
-  sacRoleAccounts?: SacRoleAccount[];
   onRefresh: () => Promise<void>;
   showToast: (type: 'ok' | 'err', text: string) => void;
 }
@@ -40,7 +38,6 @@ export const CyberCafeSamratHubAdmin: React.FC<CyberCafeSamratHubAdminProps> = (
   staffList,
   staffPortalAccessInfo,
   sacAuditLogs = [],
-  sacRoleAccounts = [],
   onRefresh,
   showToast,
 }) => {
@@ -185,7 +182,6 @@ export const CyberCafeSamratHubAdmin: React.FC<CyberCafeSamratHubAdminProps> = (
           staffList={staffList}
           staffPortalAccessInfo={staffPortalAccessInfo}
           sacAuditLogs={sacAuditLogs}
-          sacRoleAccounts={sacRoleAccounts}
           onRefresh={onRefresh}
           showToast={showToast}
         />

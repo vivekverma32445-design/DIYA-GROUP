@@ -20,6 +20,8 @@ import {
 } from './BrandLogo';
 
 const DEFAULT_DIYA_LOGO_URL = '/logo.png';
+export const SAC_NEW_EMBLEM_URL = '/assets/sac-new-emblem.png';
+export const SAC_ASHOKA_PILLAR_URL = '/assets/sac-ashoka-pillar.png';
 
 export function getSacDocBranding(
   cafeSettings: CyberCafeSettings,
@@ -359,6 +361,12 @@ async function renderOfficialAdmitCardCanvas(
     ctx.drawImage(clubImg, dX, dY, dW, dH);
     ctx.restore();
   }
+
+  // Registration Number (Top-Right, matching Official Letter Pad)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#7F1D1D';
+  ctx.font = 'bold 15px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('रजि० नं०:-373', innerX + innerW - 4, 44);
 
   const titleCenterX = innerX + 148 + (innerW - 148) / 2;
   ctx.textAlign = 'center';
@@ -783,11 +791,17 @@ async function renderApplicationSlipCanvas(
     ctx.restore();
   }
 
+  // Registration Number (Top-Right, matching Official Letter Pad)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#7F1D1D';
+  ctx.font = 'bold 14.5px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('रजि० नं०:-373', W - padX - 2, 46);
+
   const headCx = padX + 118 + (W - padX * 2 - 118) / 2;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#7A0A0E';
   ctx.font = '900 48px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif';
-  ctx.fillText(branding.orgName, headCx, 84, W - padX * 2 - 126);
+  ctx.fillText(branding.orgName, headCx, 86, W - padX * 2 - 126);
 
   ctx.fillStyle = '#0F2C5C';
   ctx.font = '800 24px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif';
@@ -950,16 +964,16 @@ async function renderApplicationSlipCanvas(
   ctx.strokeRect(padX, y, W - padX * 2, noteH);
   ctx.fillStyle = '#92400E';
   ctx.font = '800 13.5px sans-serif';
-  ctx.fillText('ADMIT CARD INFORMATION (ADMIN CONTROLLED)', padX + 14, y + 23);
+  ctx.fillText('ADMIT CARD INFORMATION', padX + 14, y + 23);
   ctx.fillStyle = '#1E293B';
   ctx.font = '600 12.5px sans-serif';
   ctx.fillText(
-    `• Official Admit Card is issued & printed by Admin Panel (${cafeSettings.competitionExamCenter}).`,
+    `• Official Admit Card will be issued at the exam centre (${cafeSettings.competitionExamCenter}).`,
     padX + 14,
     y + 47
   );
   ctx.fillText(
-    `• Carry this A4 Receipt & School ID on ${formatDisplayDate(cafeSettings.competitionExamDate)} (${cafeSettings.competitionReportingTime}).`,
+    `• Carry this Form Receipt & School ID on ${formatDisplayDate(cafeSettings.competitionExamDate)} (${cafeSettings.competitionReportingTime}).`,
     padX + 14,
     y + 68
   );
@@ -1458,13 +1472,13 @@ export const PrintableCompetitionSheet: React.FC<PrintableCompetitionSheetProps>
             </ul>
           </div>
 
-          {/* Admin-Controlled Admit Card Notice */}
+          {/* Admit Card Notice */}
           <div className="rounded-lg border border-amber-300 bg-amber-50/85 p-3 text-xs space-y-1">
             <p className="font-extrabold text-amber-900 uppercase tracking-wider">
-              Admit Card Information (Admin Controlled)
+              Admit Card Information
             </p>
             <p className="text-slate-700 leading-snug">
-              Your application has been recorded and your Official Admit Card is controlled &amp; printed by the Admin Panel. Carry this A4 Receipt along with your School ID / Previous Year Result on {formatDisplayDate(cafeSettings.competitionExamDate)} ({cafeSettings.competitionReportingTime}) at {cafeSettings.competitionExamCenter}.
+              Your application has been recorded. Your Official Admit Card will be issued at the exam centre. Carry this Form Receipt along with your School ID / Previous Year Result on {formatDisplayDate(cafeSettings.competitionExamDate)} ({cafeSettings.competitionReportingTime}) at {cafeSettings.competitionExamCenter}.
             </p>
           </div>
 
@@ -1782,6 +1796,173 @@ export const BulkCompetitionPrintModal: React.FC<BulkCompetitionPrintModalProps>
 
 // --- Samrat Ashok Club Membership / Staff ID Card Rendering & Modals ---
 
+function draw3DAshokaChakraWatermark(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  alpha: number = 0.16
+) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // 1. Subtle 3D cast drop-shadow underneath the embossed wheel
+  ctx.save();
+  ctx.translate(cx + radius * 0.055, cy + radius * 0.075);
+  ctx.scale(1, 0.99);
+  const shadowGrad = ctx.createRadialGradient(0, 0, radius * 0.55, 0, 0, radius * 1.12);
+  shadowGrad.addColorStop(0, 'rgba(15, 23, 42, 0.42)');
+  shadowGrad.addColorStop(0.75, 'rgba(15, 23, 42, 0.18)');
+  shadowGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, radius * 1.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. Sculpted beveled outer rim (dark navy shadow on bottom-right, metallic sapphire highlight on top-left)
+  const rimWidth = radius * 0.155;
+  const outerR = radius;
+  const innerRimR = outerR - rimWidth;
+
+  const rimGrad = ctx.createLinearGradient(cx - outerR, cy - outerR, cx + outerR, cy + outerR);
+  rimGrad.addColorStop(0, '#5B84E8');
+  rimGrad.addColorStop(0.28, '#1E40AF');
+  rimGrad.addColorStop(0.55, '#0F2573');
+  rimGrad.addColorStop(0.85, '#071342');
+  rimGrad.addColorStop(1, '#1E3A8A');
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.arc(cx, cy, innerRimR, 0, Math.PI * 2, true);
+  ctx.fillStyle = rimGrad;
+  ctx.fill('evenodd');
+
+  // Rim specular top-left bevel highlight & bottom-right shadow edge
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = Math.max(1.8, radius * 0.022);
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR - radius * 0.018, Math.PI * 0.85, Math.PI * 1.72);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(5, 11, 36, 0.65)';
+  ctx.lineWidth = Math.max(1.8, radius * 0.022);
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR - radius * 0.018, -Math.PI * 0.18, Math.PI * 0.75);
+  ctx.stroke();
+  ctx.restore();
+
+  // Inner recessed groove highlight
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = Math.max(1.2, radius * 0.014);
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRimR + radius * 0.012, -Math.PI * 0.2, Math.PI * 0.75);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(5, 11, 36, 0.55)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, innerRimR + radius * 0.012, Math.PI * 0.85, Math.PI * 1.72);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. 24 inner rim semicircular beads with subtle 3D shading
+  const beadR = radius * 0.038;
+  for (let i = 0; i < 24; i++) {
+    const a = ((i + 0.5) * Math.PI * 2) / 24;
+    const bx = cx + Math.cos(a) * (innerRimR - beadR * 0.12);
+    const by = cy + Math.sin(a) * (innerRimR - beadR * 0.12);
+    const bGrad = ctx.createRadialGradient(
+      bx - beadR * 0.3,
+      by - beadR * 0.3,
+      beadR * 0.1,
+      bx,
+      by,
+      beadR
+    );
+    bGrad.addColorStop(0, '#4B74DC');
+    bGrad.addColorStop(0.55, '#0F2573');
+    bGrad.addColorStop(1, '#060F36');
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.arc(bx, by, beadR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 4. 24 sculpted tapered 3D spokes (two-tone faceted diamond cross-section)
+  const hubR = radius * 0.205;
+  const spokeMidR = radius * 0.52;
+  const spokeTipR = innerRimR * 0.99;
+  const halfBase = radius * 0.015;
+  const halfMid = radius * 0.034;
+
+  for (let i = 0; i < 24; i++) {
+    const angle = (i * Math.PI * 2) / 24;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    // Subtle cast shadow per spoke
+    ctx.fillStyle = 'rgba(7, 19, 66, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(hubR, 2.5);
+    ctx.lineTo(spokeMidR, -halfMid + 2.5);
+    ctx.lineTo(spokeTipR, 2.5);
+    ctx.lineTo(spokeMidR, halfMid + 2.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lit facet (top edge)
+    ctx.fillStyle = '#3B64CC';
+    ctx.beginPath();
+    ctx.moveTo(hubR, -halfBase);
+    ctx.lineTo(spokeMidR, -halfMid);
+    ctx.lineTo(spokeTipR, 0);
+    ctx.lineTo(hubR, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Shaded facet (bottom edge)
+    ctx.fillStyle = '#0A1E63';
+    ctx.beginPath();
+    ctx.moveTo(hubR, 0);
+    ctx.lineTo(spokeTipR, 0);
+    ctx.lineTo(spokeMidR, halfMid);
+    ctx.lineTo(hubR, halfBase);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // 5. Domed 3D metallic center hub with specular gleam
+  const hubGrad = ctx.createRadialGradient(
+    cx - hubR * 0.32,
+    cy - hubR * 0.32,
+    hubR * 0.08,
+    cx,
+    cy,
+    hubR
+  );
+  hubGrad.addColorStop(0, '#7AA2FF');
+  hubGrad.addColorStop(0.28, '#2851B8');
+  hubGrad.addColorStop(0.68, '#0D236B');
+  hubGrad.addColorStop(1, '#050E33');
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  ctx.fillStyle = hubGrad;
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.lineWidth = Math.max(1.2, radius * 0.014);
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR * 0.86, Math.PI * 0.9, Math.PI * 1.72);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
 function drawAshokaChakra(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -1866,10 +2047,12 @@ async function renderStaffIdCardCanvas(
   settings: LibrarySettings
 ): Promise<HTMLCanvasElement | null> {
   const branding = getSacDocBranding(cafeSettings, settings);
-  const [clubImg, photoImg, footerLogoImg] = await Promise.all([
+  const [clubImg, photoImg, footerLogoImg, pillarImg, sealEmblemImg] = await Promise.all([
     loadImg(branding.sacLogoUrl),
     loadImg(staff.photoUrl),
     loadImg(branding.footerLogoUrl),
+    loadImg(SAC_ASHOKA_PILLAR_URL),
+    loadImg(SAC_NEW_EMBLEM_URL),
   ]);
 
   const W = 720;
@@ -1917,13 +2100,13 @@ async function renderStaffIdCardCanvas(
   ctx.roundRect(14.5, 14.5, W - 29, H - 29, 14);
   ctx.clip();
 
-  // Top Header Area: Logo on side, Full Org Name biggest, Full Branch smaller below
+  // Top Header Area: Club Logo (left), Full Org Name + Branch + Pill (center), Golden Ashoka Stambh Pillar (top-right)
   if (clubImg) {
     ctx.save();
     const boxX = 18;
-    const boxY = 18;
-    const boxW = 162;
-    const boxH = 156;
+    const boxY = 20;
+    const boxW = 148;
+    const boxH = 148;
     const imgRatio = clubImg.width / Math.max(1, clubImg.height);
     const boxRatio = boxW / boxH;
     let drawW = boxW;
@@ -1941,18 +2124,52 @@ async function renderStaffIdCardCanvas(
     ctx.restore();
   }
 
-  const dividerGrad = ctx.createLinearGradient(188, 22, 188, 174);
+  const dividerGrad = ctx.createLinearGradient(174, 24, 174, 170);
   dividerGrad.addColorStop(0, '#C58312');
   dividerGrad.addColorStop(0.5, '#F5C242');
   dividerGrad.addColorStop(1, '#C58312');
   ctx.strokeStyle = dividerGrad;
-  ctx.lineWidth = 3.2;
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.moveTo(188, 24);
-  ctx.lineTo(188, 172);
+  ctx.moveTo(174, 26);
+  ctx.lineTo(174, 170);
   ctx.stroke();
 
-  const headerCx = 446;
+  // Golden Ashoka Stambh Pillar on Top-Right
+  if (pillarImg) {
+    ctx.save();
+    const pBoxX = 632;
+    const pBoxY = 18;
+    const pBoxW = 70;
+    const pBoxH = 160;
+    const pImgRatio = pillarImg.width / Math.max(1, pillarImg.height);
+    const pBoxRatio = pBoxW / pBoxH;
+    let pDrawW = pBoxW;
+    let pDrawH = pBoxH;
+    if (pImgRatio > pBoxRatio) {
+      pDrawH = pBoxW / pImgRatio;
+    } else {
+      pDrawW = pBoxH * pImgRatio;
+    }
+    const pDrawX = pBoxX + (pBoxW - pDrawW) / 2;
+    const pDrawY = pBoxY + (pBoxH - pDrawH) / 2;
+    ctx.shadowColor = 'rgba(120, 53, 15, 0.28)';
+    ctx.shadowBlur = 7;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 2;
+    ctx.drawImage(pillarImg, pDrawX, pDrawY, pDrawW, pDrawH);
+    ctx.restore();
+  }
+
+  const headerCx = 404;
+  const headerMaxW = 432;
+
+  // Registration Number (Top-Right beside pillar, matching Official Letter Pad)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#7F1D1D';
+  ctx.font = 'bold 15px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('रजि० नं०:-373', 622, 34);
+
   ctx.textAlign = 'center';
 
   // Full Organisation Name (auto-sized single line, Aparajita font, never clipped)
@@ -1961,13 +2178,13 @@ async function renderStaffIdCardCanvas(
   ctx.shadowColor = 'rgba(106, 0, 5, 0.22)';
   ctx.shadowBlur = 6;
   ctx.shadowOffsetY = 1.5;
-  let orgFontSize = 50;
+  let orgFontSize = 48;
   ctx.font = `900 ${orgFontSize}px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif`;
-  while (orgFontSize > 24 && ctx.measureText(branding.orgName).width > 482) {
+  while (orgFontSize > 22 && ctx.measureText(branding.orgName).width > headerMaxW) {
     orgFontSize -= 1;
     ctx.font = `900 ${orgFontSize}px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif`;
   }
-  ctx.fillText(branding.orgName, headerCx, 72, 488);
+  ctx.fillText(branding.orgName, headerCx, 78, headerMaxW);
   ctx.restore();
 
   // Full Branch Name (auto-sized single line, Aparajita font, never clipped)
@@ -1976,19 +2193,19 @@ async function renderStaffIdCardCanvas(
   ctx.shadowColor = 'rgba(10, 36, 16, 0.16)';
   ctx.shadowBlur = 3;
   ctx.shadowOffsetY = 1;
-  let branchFontSize = 30;
+  let branchFontSize = 28.5;
   ctx.font = `900 ${branchFontSize}px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif`;
-  while (branchFontSize > 16 && ctx.measureText(branding.branchText).width > 482) {
+  while (branchFontSize > 15 && ctx.measureText(branding.branchText).width > headerMaxW) {
     branchFontSize -= 0.5;
     ctx.font = `900 ${branchFontSize}px "Aparajita", "Noto Serif Devanagari", "Noto Sans Devanagari", serif`;
   }
-  ctx.fillText(branding.branchText, headerCx, 111, 488);
+  ctx.fillText(branding.branchText, headerCx, 109, headerMaxW);
   ctx.restore();
 
-  // Metallic Silver-Slate Competition Pill Bar
-  const pillX = 200;
-  const pillY = 126;
-  const pillW = 492;
+  // Metallic Silver-Slate Competition Pill Bar (cleanly fits between divider & Ashoka pillar)
+  const pillX = 186;
+  const pillY = 125;
+  const pillW = 436;
   const pillH = 38;
   const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX, pillY + pillH);
   pillGrad.addColorStop(0, '#F3F5F8');
@@ -2002,14 +2219,14 @@ async function renderStaffIdCardCanvas(
   ctx.stroke();
 
   const compText = branding.competitionTitle;
-  let compFontSize = 18;
+  let compFontSize = 16.5;
   ctx.font = `800 ${compFontSize}px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif`;
-  while (compFontSize > 10.5 && ctx.measureText(compText).width > pillW - 22) {
+  while (compFontSize > 9.5 && ctx.measureText(compText).width > pillW - 24) {
     compFontSize -= 0.5;
     ctx.font = `800 ${compFontSize}px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif`;
   }
   ctx.fillStyle = '#0A0F1F';
-  ctx.fillText(compText, pillX + pillW / 2, pillY + 24.5);
+  ctx.fillText(compText, pillX + pillW / 2, pillY + 24, pillW - 20);
 
   // Top Smooth Downward-Sweeping Deep Maroon + Lustrous Gold Wave Band Behind Capsule
   ctx.save();
@@ -2096,8 +2313,8 @@ async function renderStaffIdCardCanvas(
   ctx.fillText('MEMBERSHIP ID CARD', W / 2, titleY + 86);
   ctx.restore();
 
-  // Faint Ashoka Chakra Watermark Centered Behind Details
-  drawAshokaChakra(ctx, 496, 540, 152, '#475569', 0.085);
+  // 3D Embossed Metallic Ashoka Chakra Watermark Centered Behind Details
+  draw3DAshokaChakraWatermark(ctx, 496, 540, 158, 0.165);
 
   // Left: Tall Portrait Photo inside Double Deep Crimson + Royal Navy Border
   const photoX = 28;
@@ -2150,14 +2367,15 @@ async function renderStaffIdCardCanvas(
     ctx.restore();
   }
 
-  // Right: Exact 5 Fields with Generous Value Width & Strictly Single-Line Auto-Fit Member Name
+  // Right: 6 Fields including Mobile Number with Generous Value Width & Strictly Single-Line Auto-Fit Member Name
   const detailX = 272;
   const colonX = 432;
   const valX = 448;
   const maxValW = W - valX - 24;
-  let y = 382;
+  let y = 362;
 
   const cleanFullName = (staff.fullName || '').trim().replace(/\s+/g, ' ');
+  const cleanMobile = (staff.mobile || '').trim();
   const rows: Array<{
     label: string;
     value: string;
@@ -2169,6 +2387,7 @@ async function renderStaffIdCardCanvas(
     { label: 'सदस्य का नाम', value: cleanFullName, highlightRed: true, isName: true, singleLine: true },
     { label: 'सदस्य ID संख्या', value: (staff.staffId || '').trim(), mono: true, singleLine: true },
     { label: 'ब्लड ग्रुप', value: (staff.bloodGroup || '—').trim(), highlightRed: true, singleLine: true },
+    { label: 'मोबाइल नंबर', value: cleanMobile ? `+91 ${cleanMobile}` : '—', mono: true, singleLine: true },
     { label: 'पद', value: (staff.role || '').trim() },
     { label: 'पता', value: (staff.address || '').trim() },
   ];
@@ -2176,11 +2395,11 @@ async function renderStaffIdCardCanvas(
   rows.forEach((row, idx) => {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#081C54';
-    ctx.font = '800 22px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
+    ctx.font = '800 21.5px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
     ctx.fillText(row.label, detailX, y);
 
     ctx.fillStyle = '#081C54';
-    ctx.font = '900 23px system-ui, sans-serif';
+    ctx.font = '900 22.5px system-ui, sans-serif';
     ctx.fillText(':', colonX, y);
 
     ctx.save();
@@ -2198,8 +2417,8 @@ async function renderStaffIdCardCanvas(
 
     let lineCount = 1;
     if (row.singleLine) {
-      const startSize = row.isName ? 33 : row.highlightRed ? 31 : 25;
-      const minSize = row.isName ? 14 : 14;
+      const startSize = row.isName ? 32 : row.highlightRed ? 29 : 23.5;
+      const minSize = 13.5;
       const fontFamily = row.mono
         ? '"JetBrains Mono", "Plus Jakarta Sans", monospace'
         : '"Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
@@ -2211,29 +2430,39 @@ async function renderStaffIdCardCanvas(
       }
       ctx.fillText(row.value, valX, y, maxValW);
     } else {
-      ctx.font = '900 25.5px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
+      ctx.font = '900 24px "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
       const valLines = wrapLines(ctx, row.value, maxValW).slice(0, 2);
       lineCount = Math.max(1, valLines.length);
-      valLines.forEach((ln, lineIdx) => ctx.fillText(ln, valX, y + lineIdx * 31, maxValW));
+      valLines.forEach((ln, lineIdx) => ctx.fillText(ln, valX, y + lineIdx * 28, maxValW));
     }
     ctx.restore();
 
-    const lineStep = lineCount > 1 ? 82 : 66;
+    const lineStep = lineCount > 1 ? 72 : 55;
     if (idx < rows.length - 1) {
       ctx.strokeStyle = '#E59819';
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(detailX, y + lineStep - 44);
-      ctx.lineTo(W - 24, y + lineStep - 44);
+      ctx.moveTo(detailX, y + lineStep - 38);
+      ctx.lineTo(W - 24, y + lineStep - 38);
       ctx.stroke();
     }
 
     y += lineStep;
   });
 
-  // Bottom Signature & Round Club Seal Area (STRICTLY BLANK signature spaces for physical signing)
+  // Bottom Signature & Round Club Emblem Seal Area (STRICTLY BLANK signature spaces for physical signing)
   const sealY = 804;
-  drawRoundClubSeal(ctx, W / 2, sealY, 84);
+  if (sealEmblemImg) {
+    ctx.save();
+    const sealSize = 172;
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.drawImage(sealEmblemImg, W / 2 - sealSize / 2, sealY - sealSize / 2, sealSize, sealSize);
+    ctx.restore();
+  } else {
+    drawRoundClubSeal(ctx, W / 2, sealY, 84);
+  }
 
   const sigLineY = 860;
   ctx.strokeStyle = '#102A71';
@@ -2451,8 +2680,8 @@ async function renderStaffIdCardBackCanvas(
   settings: LibrarySettings
 ): Promise<HTMLCanvasElement | null> {
   const branding = getSacDocBranding(cafeSettings, settings);
-  const [stambhImg, clubImg, footerLogoImg] = await Promise.all([
-    loadImg(branding.ashokaStambhUrl),
+  const [backEmblemImg, clubImg, footerLogoImg] = await Promise.all([
+    loadImg(branding.ashokaStambhUrl || SAC_NEW_EMBLEM_URL),
     loadImg(branding.sacLogoUrl),
     loadImg(branding.footerLogoUrl),
   ]);
@@ -2495,8 +2724,8 @@ async function renderStaffIdCardBackCanvas(
   ctx.roundRect(14.5, 14.5, W - 29, H - 29, 14);
   ctx.clip();
 
-  // Faint Background SAC Watermark
-  if (clubImg) {
+  // Subtle decorative watermark only when Admin has uploaded a tall custom stambh image
+  if (branding.ashokaStambhUrl && clubImg) {
     ctx.save();
     ctx.globalAlpha = Math.min(0.12, branding.watermarkOpacity * 0.7);
     ctx.drawImage(clubImg, W / 2 - 220, H / 2 - 220, 440, 440);
@@ -2511,38 +2740,55 @@ async function renderStaffIdCardBackCanvas(
   ctx.fillStyle = topGrad;
   ctx.fillRect(14, 14, W - 28, 118);
 
+  // Registration Number (Top-Right inside maroon ribbon)
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#FFE066';
+  ctx.font = 'bold 17px "Aparajita", "Noto Sans Devanagari", sans-serif';
+  ctx.fillText('रजि० नं०:-373', W - 28, 36);
+
   ctx.textAlign = 'center';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '900 42px "Aparajita", "Noto Serif Devanagari", serif';
-  ctx.fillText(branding.orgName, W / 2, 68, W - 70);
+  ctx.fillText(branding.orgName, W / 2, 72, W - 70);
   ctx.fillStyle = '#FFE066';
   ctx.font = '800 24px "Aparajita", "Noto Serif Devanagari", serif';
-  ctx.fillText(branding.branchText, W / 2, 108, W - 70);
+  ctx.fillText(branding.branchText, W / 2, 110, W - 70);
 
   // Gold divider line
   ctx.fillStyle = '#F5C242';
   ctx.fillRect(14, 132, W - 28, 6);
 
-  // Center Long Vertical Ashoka Stambh Pillar (un-stretched contain!)
+  // Center Samrat Ashok Club Emblem Logo (applies to all existing & newly generated Staff IDs)
   const boxX = 80;
-  const boxY = 160;
+  const boxY = 178;
   const boxW = W - 160;
-  const boxH = 660;
-  if (stambhImg) {
-    const imgRatio = stambhImg.width / Math.max(1, stambhImg.height);
-    const boxRatio = boxW / boxH;
-    let dW = boxW;
-    let dH = boxH;
+  const boxH = 620;
+  if (backEmblemImg) {
+    const isCustomStambh = Boolean(branding.ashokaStambhUrl);
+    const targetBoxW = isCustomStambh ? boxW : 510;
+    const targetBoxH = isCustomStambh ? boxH : 510;
+    const targetBoxX = isCustomStambh ? boxX : (W - targetBoxW) / 2;
+    const targetBoxY = isCustomStambh ? boxY : boxY + (boxH - targetBoxH) / 2;
+    const imgRatio = backEmblemImg.width / Math.max(1, backEmblemImg.height);
+    const boxRatio = targetBoxW / targetBoxH;
+    let dW = targetBoxW;
+    let dH = targetBoxH;
     if (imgRatio > boxRatio) {
-      dH = boxW / imgRatio;
+      dH = targetBoxW / imgRatio;
     } else {
-      dW = boxH * imgRatio;
+      dW = targetBoxH * imgRatio;
     }
-    const dX = boxX + (boxW - dW) / 2;
-    const dY = boxY + (boxH - dH) / 2;
+    const dX = targetBoxX + (targetBoxW - dW) / 2;
+    const dY = targetBoxY + (targetBoxH - dH) / 2;
     ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.drawImage(stambhImg, dX, dY, dW, dH);
+    if (isCustomStambh) {
+      ctx.globalCompositeOperation = 'multiply';
+    } else {
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.22)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+    }
+    ctx.drawImage(backEmblemImg, dX, dY, dW, dH);
     ctx.restore();
   } else {
     drawDefaultAshokaStambh(ctx, W / 2, boxY + 12, boxH - 24);
@@ -2710,46 +2956,11 @@ export async function downloadBulkStaffIdPdf(
 }
 
 const RoundClubSealSvg: React.FC = () => (
-  <svg viewBox="0 0 140 140" className="w-[122px] h-[122px] shrink-0 select-none" aria-hidden="true">
-    <defs>
-      <path id="sacSealTopArc" d="M 22,70 A 48,48 0 1,1 118,70" />
-      <path id="sacSealBottomArc" d="M 24,78 A 48,48 0 0,0 116,78" />
-    </defs>
-    <circle cx="70" cy="70" r="64" fill="#FFFFFF" stroke="#102A71" strokeWidth="3.1" />
-    <circle cx="70" cy="70" r="44" fill="none" stroke="#102A71" strokeWidth="1.6" />
-    <circle cx="70" cy="70" r="35" fill="none" stroke="#102A71" strokeWidth="2.2" />
-    <circle cx="70" cy="70" r="5.2" fill="#102A71" />
-    {Array.from({ length: 24 }).map((_, i) => {
-      const a = (i * Math.PI * 2) / 24;
-      return (
-        <line
-          key={i}
-          x1={70}
-          y1={70}
-          x2={70 + Math.cos(a) * 34}
-          y2={70 + Math.sin(a) * 34}
-          stroke="#102A71"
-          strokeWidth="1.3"
-        />
-      );
-    })}
-    <text fill="#102A71" fontSize="11.5" fontWeight="900">
-      <textPath href="#sacSealTopArc" startOffset="50%" textAnchor="middle">
-        सम्राट अशोक क्लब
-      </textPath>
-    </text>
-    <text fill="#102A71" fontSize="12" fontWeight="900">
-      <textPath href="#sacSealBottomArc" startOffset="50%" textAnchor="middle">
-        देवकली
-      </textPath>
-    </text>
-    <text x="16" y="74" fill="#102A71" fontSize="9.5" fontWeight="900">
-      ★
-    </text>
-    <text x="115" y="74" fill="#102A71" fontSize="9.5" fontWeight="900">
-      ★
-    </text>
-  </svg>
+  <img
+    src={SAC_NEW_EMBLEM_URL}
+    alt="Samrat Ashok Club Seal"
+    className="w-[126px] h-[126px] shrink-0 object-contain select-none drop-shadow-[0_3px_8px_rgba(15,23,42,0.24)]"
+  />
 );
 
 const AutoFitSingleLineText: React.FC<{
@@ -2898,9 +3109,9 @@ export const PrintableStaffIdCard: React.FC<PrintableStaffIdCardProps> = ({
     <div className="w-[540px] h-[804px] mx-auto text-slate-900 rounded-[18px] p-[4px] bg-gradient-to-b from-[#9E0B10] via-[#7A0408] to-[#5E0205] shadow-xl relative print:shadow-none print:break-inside-avoid overflow-hidden [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
       <div className="w-full h-full rounded-[14.5px] p-[1.8px] bg-gradient-to-br from-[#D4941A] via-[#F5C242] to-[#C58312]">
         <div className="w-full h-full rounded-[13px] bg-gradient-to-b from-[#FFFDF7] via-[#FFFCF3] to-[#FFF9EB] overflow-hidden relative flex flex-col justify-between">
-          {/* Top Club Header — Editable Logo on Side + Full Unclipped Aparajita Name + Branch */}
-          <div className="px-3.5 pt-2.5 pb-1.5 flex items-center gap-2.5 bg-transparent shrink-0">
-            <div className="w-[118px] h-[112px] shrink-0 flex items-center justify-center p-0.5">
+          {/* Top Club Header — Left Logo + Full Unclipped Aparajita Name + Branch + Top-Right Golden Ashoka Pillar */}
+          <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-2 bg-transparent shrink-0">
+            <div className="w-[104px] h-[104px] shrink-0 flex items-center justify-center p-0.5">
               <img
                 src={branding.sacLogoUrl}
                 alt={branding.orgName}
@@ -2909,27 +3120,37 @@ export const PrintableStaffIdCard: React.FC<PrintableStaffIdCardProps> = ({
               />
             </div>
             <div
-              className="w-[2.5px] h-[102px] bg-gradient-to-b from-[#C58312] via-[#F5C242] to-[#C58312] shrink-0 rounded-full"
+              className="w-[2.5px] h-[98px] bg-gradient-to-b from-[#C58312] via-[#F5C242] to-[#C58312] shrink-0 rounded-full"
               aria-hidden="true"
             />
-            <div className="flex-1 text-center min-w-0">
+            <div className="flex-1 text-center min-w-0 px-0.5">
+              <div className="text-right pr-0.5 -mb-0.5 text-[10px] font-extrabold text-[#7F1D1D] leading-none">
+                रजि० नं०:-373
+              </div>
               <AutoFitSingleLineText
                 text={branding.orgName}
-                maxPx={36}
-                minPx={18}
+                maxPx={34}
+                minPx={17}
                 className="font-aparajita font-black text-[#6A0005] tracking-tight drop-shadow-[0_2px_4px_rgba(106,0,5,0.22)]"
               />
-              <div className="mt-1">
+              <div className="mt-0.5">
                 <AutoFitSingleLineText
                   text={branding.branchText}
-                  maxPx={21}
-                  minPx={12}
+                  maxPx={20}
+                  minPx={11.5}
                   className="font-aparajita font-black text-[#0A2410] drop-shadow-[0_1px_2px_rgba(10,36,16,0.16)]"
                 />
               </div>
-              <div className="mt-1.5 inline-block max-w-full px-3 py-1 rounded-full bg-gradient-to-b from-[#F3F5F8] to-[#CCD3DC] border-[1.6px] border-[#334155] text-[11.5px] font-extrabold text-[#0A0F1F] leading-snug break-words shadow-xs">
+              <div className="mt-1.5 inline-block max-w-full px-2.5 py-1 rounded-full bg-gradient-to-b from-[#F3F5F8] to-[#CCD3DC] border-[1.6px] border-[#334155] text-[10px] font-extrabold text-[#0A0F1F] leading-snug break-words shadow-xs">
                 {branding.competitionTitle}
               </div>
+            </div>
+            <div className="w-[52px] h-[116px] shrink-0 flex items-center justify-center">
+              <img
+                src={SAC_ASHOKA_PILLAR_URL}
+                alt="Ashoka Stambh"
+                className="h-full w-auto max-w-full object-contain drop-shadow-[0_2px_5px_rgba(120,53,15,0.3)]"
+              />
             </div>
           </div>
 
@@ -2981,27 +3202,88 @@ export const PrintableStaffIdCard: React.FC<PrintableStaffIdCardProps> = ({
 
           {/* Middle Body: Tall Portrait Photo + 5 Details Rows + Watermark */}
           <div className="relative flex-1 px-4 pt-2 pb-1 bg-transparent flex flex-col justify-between min-h-0">
+            {/* 3D Embossed Metallic Ashoka Chakra Watermark Centered Behind Details */}
             <svg
-              viewBox="0 0 100 100"
+              viewBox="0 0 220 220"
               aria-hidden="true"
-              className="pointer-events-none select-none absolute right-6 top-[40%] -translate-y-1/2 w-[210px] h-[210px] opacity-[0.08] text-slate-600"
+              className="pointer-events-none select-none absolute right-5 top-[40%] -translate-y-1/2 w-[224px] h-[224px] opacity-[0.17]"
             >
-              <circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" strokeWidth="3" />
-              <circle cx="50" cy="50" r="7" fill="currentColor" />
+              <defs>
+                <linearGradient id="chakra3DRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#5B84E8" />
+                  <stop offset="30%" stopColor="#1E40AF" />
+                  <stop offset="58%" stopColor="#0F2573" />
+                  <stop offset="88%" stopColor="#071342" />
+                  <stop offset="100%" stopColor="#1E3A8A" />
+                </linearGradient>
+                <radialGradient id="chakra3DHub" cx="35%" cy="32%" r="68%">
+                  <stop offset="0%" stopColor="#7AA2FF" />
+                  <stop offset="30%" stopColor="#2851B8" />
+                  <stop offset="70%" stopColor="#0D236B" />
+                  <stop offset="100%" stopColor="#050E33" />
+                </radialGradient>
+                <radialGradient id="chakra3DShadow" cx="50%" cy="50%" r="50%">
+                  <stop offset="52%" stopColor="#0F172A" stopOpacity="0.45" />
+                  <stop offset="85%" stopColor="#0F172A" stopOpacity="0.16" />
+                  <stop offset="100%" stopColor="#0F172A" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              {/* Soft 3D cast drop shadow */}
+              <circle cx="115" cy="117" r="102" fill="url(#chakra3DShadow)" />
+              {/* Outer sculpted beveled rim */}
+              <path
+                d="M110,14 A96,96 0 1,0 110,206 A96,96 0 1,0 110,14 Z M110,29 A81,81 0 1,1 110,191 A81,81 0 1,1 110,29 Z"
+                fill="url(#chakra3DRim)"
+                fillRule="evenodd"
+              />
+              {/* Top-left metallic highlight & bottom-right bevel shadow */}
+              <path
+                d="M27,156 A94,94 0 0,1 169,36"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeOpacity="0.72"
+                strokeWidth="2.4"
+              />
+              <path
+                d="M192,62 A94,94 0 0,1 52,184"
+                fill="none"
+                stroke="#050B24"
+                strokeOpacity="0.6"
+                strokeWidth="2.4"
+              />
+              {/* 24 rim beads */}
               {Array.from({ length: 24 }).map((_, i) => {
-                const a = (i * Math.PI * 2) / 24;
+                const a = ((i + 0.5) * Math.PI * 2) / 24;
                 return (
-                  <line
-                    key={i}
-                    x1="50"
-                    y1="50"
-                    x2={50 + Math.cos(a) * 45}
-                    y2={50 + Math.sin(a) * 45}
-                    stroke="currentColor"
-                    strokeWidth="1.5"
+                  <circle
+                    key={`b-${i}`}
+                    cx={110 + Math.cos(a) * 80}
+                    cy={110 + Math.sin(a) * 80}
+                    r="3.8"
+                    fill="#0D236B"
                   />
                 );
               })}
+              {/* 24 tapered 3D faceted spokes */}
+              {Array.from({ length: 24 }).map((_, i) => {
+                const deg = (i * 360) / 24;
+                return (
+                  <g key={`s-${i}`} transform={`translate(110 110) rotate(${deg})`}>
+                    <polygon points="19,2.2 52,-1.2 80,2.2 52,5.6" fill="#071342" fillOpacity="0.28" />
+                    <polygon points="19,-1.4 52,-3.3 80,0 19,0" fill="#3B64CC" />
+                    <polygon points="19,0 80,0 52,3.3 19,1.4" fill="#0A1E63" />
+                  </g>
+                );
+              })}
+              {/* Domed 3D center hub */}
+              <circle cx="110" cy="110" r="20.5" fill="url(#chakra3DHub)" />
+              <path
+                d="M95,118 A17.5,17.5 0 0,1 122,96"
+                fill="none"
+                stroke="#FFFFFF"
+                strokeOpacity="0.55"
+                strokeWidth="1.6"
+              />
             </svg>
 
             <div className="relative z-10 grid grid-cols-[164px_minmax(0,1fr)] gap-3.5 items-center my-auto">
@@ -3021,59 +3303,72 @@ export const PrintableStaffIdCard: React.FC<PrintableStaffIdCardProps> = ({
                 </div>
               </div>
 
-              <div className="min-w-0 divide-y-[1.8px] divide-[#E59819]">
-                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-2 gap-1">
-                  <span className="font-extrabold text-[#081C54] text-[15.5px] whitespace-nowrap">
+              <div className="min-w-0 divide-y-[1.6px] divide-[#E59819]">
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
                     सदस्य का नाम
                   </span>
-                  <span className="font-black text-[#081C54] text-[16px]">:</span>
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
                   <AutoFitSingleLineText
                     text={cleanFullName}
-                    maxPx={23.5}
+                    maxPx={22.5}
                     minPx={11.5}
                     className="font-black text-[#A80B12] drop-shadow-[0_1px_3px_rgba(168,11,18,0.22)]"
                   />
                 </div>
 
-                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-2 gap-1">
-                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[14.5px] whitespace-nowrap">
                     सदस्य ID संख्या
                   </span>
-                  <span className="font-black text-[#081C54] text-[16px]">:</span>
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
                   <AutoFitSingleLineText
                     text={(staff.staffId || '').trim()}
-                    maxPx={18}
+                    maxPx={17.5}
                     minPx={12}
                     className="font-mono-num font-black text-[#080E1E]"
                   />
                 </div>
 
-                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-2 gap-1">
-                  <span className="font-extrabold text-[#081C54] text-[15.5px] whitespace-nowrap">
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
                     ब्लड ग्रुप
                   </span>
-                  <span className="font-black text-[#081C54] text-[16px]">:</span>
-                  <span className="font-black text-[#A80B12] text-[21.5px] drop-shadow-[0_1px_3px_rgba(168,11,18,0.22)]">
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
+                  <span className="font-black text-[#A80B12] text-[20px] drop-shadow-[0_1px_3px_rgba(168,11,18,0.22)]">
                     {staff.bloodGroup || '—'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-baseline py-2 gap-1">
-                  <span className="font-extrabold text-[#081C54] text-[15.5px] whitespace-nowrap">
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-center py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
+                    मोबाइल नंबर
+                  </span>
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
+                  <AutoFitSingleLineText
+                    text={staff.mobile?.trim() ? `+91 ${staff.mobile.trim()}` : '—'}
+                    maxPx={17}
+                    minPx={12}
+                    className="font-mono-num font-black text-[#080E1E]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-baseline py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
                     पद
                   </span>
-                  <span className="font-black text-[#081C54] text-[16px]">:</span>
-                  <span className="font-black text-[#080E1E] text-[18px] leading-snug break-words">
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
+                  <span className="font-black text-[#080E1E] text-[17px] leading-snug break-words">
                     {staff.role}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-baseline py-2 gap-1">
-                  <span className="font-extrabold text-[#081C54] text-[15.5px] whitespace-nowrap">
+                <div className="grid grid-cols-[114px_10px_minmax(0,1fr)] items-baseline py-1.5 gap-1">
+                  <span className="font-extrabold text-[#081C54] text-[15px] whitespace-nowrap">
                     पता
                   </span>
-                  <span className="font-black text-[#081C54] text-[16px]">:</span>
-                  <span className="font-black text-[#080E1E] text-[17.5px] leading-snug break-words">
+                  <span className="font-black text-[#081C54] text-[15.5px]">:</span>
+                  <span className="font-black text-[#080E1E] text-[16.5px] leading-snug break-words">
                     {staff.address}
                   </span>
                 </div>
@@ -3247,14 +3542,16 @@ export const PrintableStaffIdCardBack: React.FC<PrintableStaffIdCardProps> = ({
     <div className="w-[540px] h-[804px] mx-auto text-slate-900 rounded-[18px] p-[4px] bg-gradient-to-b from-[#9E0B10] via-[#7A0408] to-[#5E0205] shadow-xl relative print:shadow-none print:break-inside-avoid overflow-hidden [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
       <div className="w-full h-full rounded-[14.5px] p-[1.8px] bg-gradient-to-br from-[#D4941A] via-[#F5C242] to-[#C58312]">
         <div className="w-full h-full rounded-[13px] bg-gradient-to-b from-[#FFFDF7] via-[#FEF9E7] to-[#FFF6DA] overflow-hidden relative flex flex-col justify-between">
-          {/* Faint Center Watermark */}
-          <img
-            src={branding.sacLogoUrl}
-            alt=""
-            aria-hidden="true"
-            style={{ opacity: Math.min(0.12, branding.watermarkOpacity * 0.7) }}
-            className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[320px] h-[320px] object-contain"
-          />
+          {/* Faint Center Watermark (only when a custom tall Stambh image is uploaded) */}
+          {branding.ashokaStambhUrl && (
+            <img
+              src={branding.sacLogoUrl}
+              alt=""
+              aria-hidden="true"
+              style={{ opacity: Math.min(0.12, branding.watermarkOpacity * 0.7) }}
+              className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[320px] h-[320px] object-contain"
+            />
+          )}
 
           {/* Top Header Ribbon */}
           <div className="bg-gradient-to-r from-[#4E0206] via-[#8A0A12] to-[#4E0206] border-b-[4px] border-[#F5C242] px-4 py-3 text-center relative z-10 shrink-0">
@@ -3272,7 +3569,7 @@ export const PrintableStaffIdCardBack: React.FC<PrintableStaffIdCardProps> = ({
             />
           </div>
 
-          {/* Tall Vertical Ashoka Stambh Pillar (Un-stretched) */}
+          {/* Center Samrat Ashok Club Emblem Logo (applies to all existing & newly generated Staff IDs) */}
           <div className="flex-1 min-h-0 px-8 py-4 flex items-center justify-center relative z-10">
             {branding.ashokaStambhUrl ? (
               <img
@@ -3282,7 +3579,11 @@ export const PrintableStaffIdCardBack: React.FC<PrintableStaffIdCardProps> = ({
                 className="max-w-full max-h-[470px] w-auto h-full object-contain mix-blend-multiply"
               />
             ) : (
-              <DefaultAshokaStambhSvg />
+              <img
+                src={SAC_NEW_EMBLEM_URL}
+                alt={branding.orgName}
+                className="w-[370px] h-[370px] max-w-full max-h-[430px] object-contain drop-shadow-[0_8px_18px_rgba(15,23,42,0.22)]"
+              />
             )}
           </div>
 
@@ -3364,7 +3665,7 @@ export const StaffIdCardModal: React.FC<StaffIdCardModalProps> = ({
     }
   };
 
-  const shareText = `Samrat Ashok Club — Membership ID Card\nMember Name: ${staff.fullName}\nMember ID: ${staff.staffId}\nBlood Group: ${staff.bloodGroup || '—'}\nRole: ${staff.role}\nAddress: ${staff.address}`;
+  const shareText = `Samrat Ashok Club — Membership ID Card\nMember Name: ${staff.fullName}\nMember ID: ${staff.staffId}\nMobile: ${staff.mobile ? `+91 ${staff.mobile}` : '—'}\nBlood Group: ${staff.bloodGroup || '—'}\nRole: ${staff.role}\nAddress: ${staff.address}`;
   const whatsappUrl = staff.mobile
     ? buildWhatsAppUrl(staff.mobile, shareText)
     : `https://wa.me/?text=${encodeURIComponent(shareText)}`;

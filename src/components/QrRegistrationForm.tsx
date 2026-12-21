@@ -1015,7 +1015,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 <div>
                   <p className="font-bold text-sm">Online UPI Payment</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Auto-generated ₹{feeAmount} QR · Pay via GPay, PhonePe, Paytm &amp; upload UTR
+                    Pay ₹{feeAmount.toLocaleString('en-IN')} via GPay, PhonePe, Paytm or any UPI app
                   </p>
                 </div>
               </button>
@@ -1068,9 +1068,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                     </span>
                   </div>
                   <p className="text-[11px] font-extrabold tracking-widest uppercase text-[#5F259F] dark:text-purple-300">
-                    {settings.paymentQrUrl
-                      ? `Official Payment QR · Pay ₹${feeAmount.toLocaleString('en-IN')}`
-                      : `Fixed Amount Dynamic QR · ₹${feeAmount.toLocaleString('en-IN')}`}
+                    Scan &amp; Pay · ₹{feeAmount.toLocaleString('en-IN')}
                   </p>
 
                   <div className="bg-white rounded-2xl p-3 inline-flex flex-col items-center justify-center border border-slate-200">
@@ -1117,7 +1115,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                   </button>
 
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Tapping <strong>Pay via UPI App</strong> opens Google Pay, PhonePe, Paytm, or BHIM on your phone with ₹{feeAmount} pre-filled automatically.
+                    Google Pay, PhonePe, Paytm &amp; BHIM supported.
                   </p>
                 </div>
 

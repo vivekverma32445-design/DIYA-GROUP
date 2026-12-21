@@ -15,6 +15,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   FileText,
+  HeartHandshake,
   IdCard,
   Image as ImageIcon,
   KeyRound,
@@ -23,10 +24,11 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  QrCode,
+  RotateCcw,
   Save,
   Search,
   Settings,
-  Shield,
   Ticket,
   Trash2,
   Trophy,
@@ -48,12 +50,10 @@ import type {
   CompetitionStaffRegistration,
   CyberCafeSettings,
   LibrarySettings,
-  SacAdminRole,
   SacAuditLog,
   SacClassResultFile,
   SacCompetitionItem,
   SacExamAttendance,
-  SacRoleAccount,
   SacVerificationStatus,
   StaffPortalAccessInfo,
 } from '../types';
@@ -83,14 +83,6 @@ export type SacAdminSubTab =
   | 'certificates'
   | 'staff'
   | 'settings';
-
-const ROLE_TABS: Record<SacAdminRole, SacAdminSubTab[]> = {
-  SUPER_ADMIN: ['dashboard', 'applications', 'results', 'certificates', 'staff', 'settings'],
-  REGISTRATION_MANAGER: ['dashboard', 'applications'],
-  VERIFICATION_OFFICER: ['dashboard', 'applications'],
-  EXAMINATION_MANAGER: ['dashboard', 'applications', 'results'],
-  RESULT_MANAGER: ['dashboard', 'results', 'certificates'],
-};
 
 const DEFAULT_CLASS_LIST = [
   'Class 3',
@@ -139,7 +131,6 @@ interface SamratAshokAdminPanelProps {
   staffList: CompetitionStaffRegistration[];
   staffPortalAccessInfo?: StaffPortalAccessInfo;
   sacAuditLogs?: SacAuditLog[];
-  sacRoleAccounts?: SacRoleAccount[];
   onRefresh: () => Promise<void>;
   showToast: (type: 'ok' | 'err', text: string) => void;
   activeTab?: SacAdminSubTab;
@@ -152,18 +143,11 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   registrations,
   staffList,
   staffPortalAccessInfo,
-  sacRoleAccounts = [],
   onRefresh,
   showToast,
   activeTab,
   onChangeTab,
 }) => {
-  const [activeRoleSession, setActiveRoleSession] = useState<{
-    name: string;
-    role: SacAdminRole;
-    accessId?: string;
-  }>({ name: 'Super Admin', role: 'SUPER_ADMIN' });
-
   const [internalSubTab, setInternalSubTab] = useState<SacAdminSubTab>('dashboard');
   const subTab = activeTab ?? internalSubTab;
   const setSubTab = (next: SacAdminSubTab) => {
@@ -174,15 +158,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   const [certStudioView, setCertStudioView] = useState<'certificate' | 'letterpad'>('certificate');
   const [draft, setDraft] = useState<CyberCafeSettings>(cafeSettings);
   const [savingSettings, setSavingSettings] = useState(false);
-
-  const allowedTabs = ROLE_TABS[activeRoleSession.role] || ROLE_TABS.SUPER_ADMIN;
-
-  useEffect(() => {
-    if (!allowedTabs.includes(subTab)) {
-      if (onChangeTab) onChangeTab(allowedTabs[0] || 'dashboard');
-      else setInternalSubTab(allowedTabs[0] || 'dashboard');
-    }
-  }, [allowedTabs, subTab, onChangeTab]);
 
   useEffect(() => {
     setDraft(cafeSettings);
@@ -200,7 +175,10 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   // Filters
   const [candSearch, setCandSearch] = useState('');
   const [classFilter, setClassFilter] = useState('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | SacVerificationStatus>('ALL');
+  const [verifySection, setVerifySection] = useState<'requests' | 'verified' | 'declined'>('requests');
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, { status: SacVerificationStatus; remarks?: string; verifiedBy?: string; verifiedAt?: string }>
+  >({});
   const [staffSearch, setStaffSearch] = useState('');
 
   // Reusable Competition Editor State (Image 2 & 17)
@@ -225,7 +203,9 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
 
   // Verification Modal
   const [verifyCand, setVerifyCand] = useState<CompetitionRegistration | null>(null);
+  const [verifyModalMode, setVerifyModalMode] = useState<'verify' | 'decline'>('verify');
   const [verifyRemarks, setVerifyRemarks] = useState('');
+  const [verifyError, setVerifyError] = useState('');
   const [verifyingSaving, setVerifyingSaving] = useState(false);
 
   // Edit Candidate Modal
@@ -247,6 +227,41 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   const [savingMarks, setSavingMarks] = useState(false);
   const [allocating, setAllocating] = useState(false);
   const [certIssuing, setCertIssuing] = useState(false);
+  const [certMaxRank, setCertMaxRank] = useState<number>(() =>
+    cafeSettings.sacCertificateMaxRank && cafeSettings.sacCertificateMaxRank >= 1
+      ? Math.floor(cafeSettings.sacCertificateMaxRank)
+      : 5
+  );
+
+  useEffect(() => {
+    if (cafeSettings.sacCertificateMaxRank && cafeSettings.sacCertificateMaxRank >= 1) {
+      setCertMaxRank(Math.floor(cafeSettings.sacCertificateMaxRank));
+    }
+  }, [cafeSettings.sacCertificateMaxRank]);
+
+  const formatOrdinal = (n: number): string => {
+    const mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+    const mod10 = n % 10;
+    if (mod10 === 1) return `${n}st`;
+    if (mod10 === 2) return `${n}nd`;
+    if (mod10 === 3) return `${n}rd`;
+    return `${n}th`;
+  };
+
+  const handleUpdateCertMaxRank = async (nextRank: number) => {
+    const safeRank = Math.max(5, Math.min(50, Math.floor(nextRank)));
+    setCertMaxRank(safeRank);
+    try {
+      await apiRequest('/api/admin/cafe-settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ sacCertificateMaxRank: safeRank }),
+      });
+      await onRefresh();
+    } catch {
+      // Keep local selection responsive even if offline temporarily
+    }
+  };
 
   // Modals
   const [docModal, setDocModal] = useState<{
@@ -272,6 +287,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   const [addStaffOpen, setAddStaffOpen] = useState(false);
   const [newStaffForm, setNewStaffForm] = useState({
     fullName: '',
+    mobile: '',
     bloodGroup: 'B+',
     role: STAFF_ROLES[0],
     address: '',
@@ -286,17 +302,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   const [newGatePassword, setNewGatePassword] = useState('');
   const [showNewGatePassword, setShowNewGatePassword] = useState(false);
   const [savingGateCreds, setSavingGateCreds] = useState(false);
-
-  const [newRoleForm, setNewRoleForm] = useState({
-    name: '',
-    accessId: '',
-    password: '',
-    role: 'VERIFICATION_OFFICER' as SacAdminRole,
-  });
-  const [creatingRole, setCreatingRole] = useState(false);
-  const [switchRoleModal, setSwitchRoleModal] = useState(false);
-  const [switchCreds, setSwitchCreds] = useState({ accessId: '', password: '' });
-  const [switchingRole, setSwitchingRole] = useState(false);
 
   // Settings Helpers: Classes, Uploads, Gallery, Safe Reset
   const [newClassInput, setNewClassInput] = useState('');
@@ -332,7 +337,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   useBackStep(editStaff !== null, () => setEditStaff(null), 40, 'samrat-edit-staff');
   useBackStep(addStaffOpen, () => setAddStaffOpen(false), 40, 'samrat-add-staff');
   useBackStep(resetTarget !== null, () => setResetTarget(null), 40, 'samrat-reset-modal');
-  useBackStep(switchRoleModal, () => setSwitchRoleModal(false), 40, 'sac-switch-role');
 
   const studentOpen = cafeSettings.competitionStudentFormOpen !== false;
   const staffOpen = cafeSettings.competitionStaffFormOpen !== false;
@@ -341,24 +345,63 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
       ? draft.sacEligibleClasses
       : DEFAULT_CLASS_LIST;
 
-  const analytics = useMemo(() => {
-    let approved = 0;
-    let pending = 0;
-    let present = 0;
-    for (const r of registrations) {
+  useEffect(() => {
+    setStatusOverrides({});
+  }, [registrations]);
+
+  const mergedRegistrations = useMemo(
+    () =>
+      registrations.map((r) => {
+        const ov = statusOverrides[r.id];
+        if (!ov) return r;
+        return {
+          ...r,
+          verificationStatus: ov.status,
+          verificationRemarks: ov.remarks ?? r.verificationRemarks,
+          verifiedBy: ov.verifiedBy ?? r.verifiedBy,
+          verifiedAt: ov.verifiedAt ?? r.verifiedAt,
+        };
+      }),
+    [registrations, statusOverrides]
+  );
+
+  const verificationBuckets = useMemo(() => {
+    const requests: CompetitionRegistration[] = [];
+    const verified: CompetitionRegistration[] = [];
+    const declined: CompetitionRegistration[] = [];
+    for (const r of mergedRegistrations) {
       const st = r.verificationStatus || 'SUBMITTED';
-      if (st === 'APPROVED') approved++;
-      else if (st !== 'REJECTED') pending++;
+      if (st === 'APPROVED') verified.push(r);
+      else if (st === 'REJECTED') declined.push(r);
+      else requests.push(r);
+    }
+    return { requests, verified, declined };
+  }, [mergedRegistrations]);
+
+  const analytics = useMemo(() => {
+    let present = 0;
+    for (const r of mergedRegistrations) {
       if (r.examAttendance === 'PRESENT') present++;
     }
-    return { total: registrations.length, approved, pending, present };
-  }, [registrations]);
+    return {
+      total: mergedRegistrations.length,
+      approved: verificationBuckets.verified.length,
+      pending: verificationBuckets.requests.length,
+      declined: verificationBuckets.declined.length,
+      present,
+    };
+  }, [mergedRegistrations, verificationBuckets]);
 
   const filteredCandidates = useMemo(() => {
     const q = candSearch.trim().toLowerCase();
-    return registrations.filter((r) => {
+    const source =
+      verifySection === 'verified'
+        ? verificationBuckets.verified
+        : verifySection === 'declined'
+          ? verificationBuckets.declined
+          : verificationBuckets.requests;
+    return source.filter((r) => {
       if (classFilter !== 'ALL' && r.className !== classFilter) return false;
-      if (statusFilter !== 'ALL' && (r.verificationStatus || 'SUBMITTED') !== statusFilter) return false;
       if (!q) return true;
       return (
         r.fullName.toLowerCase().includes(q) ||
@@ -369,7 +412,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
         r.schoolName.toLowerCase().includes(q)
       );
     });
-  }, [registrations, candSearch, classFilter, statusFilter]);
+  }, [verificationBuckets, verifySection, candSearch, classFilter]);
 
   const filteredStaff = useMemo(() => {
     const q = staffSearch.trim().toLowerCase();
@@ -571,29 +614,61 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   };
 
   // --- Verification & Candidate Actions ---
-  const handleSubmitVerification = async (nextStatus: SacVerificationStatus) => {
-    if (!verifyCand) return;
-    if ((nextStatus === 'REJECTED' || nextStatus === 'CORRECTION_REQUIRED') && !verifyRemarks.trim()) {
-      showToast('err', 'Please enter remarks for Rejection or Correction.');
+  const handleSubmitVerification = async (
+    nextStatus: SacVerificationStatus,
+    directCand?: CompetitionRegistration,
+    directRemarks?: string
+  ) => {
+    const target = directCand || verifyCand;
+    if (!target) return;
+    const remarksToSend = (directRemarks !== undefined ? directRemarks : verifyRemarks).trim();
+    if (nextStatus === 'CORRECTION_REQUIRED' && !remarksToSend) {
+      setVerifyError('Please enter remarks explaining what correction is required.');
+      showToast('err', 'Please enter remarks for Correction Required.');
       return;
     }
+    setVerifyError('');
     setVerifyingSaving(true);
     try {
-      await apiRequest(`/api/admin/competition/registrations/${verifyCand.id}/verify`, {
-        method: 'POST',
-        body: JSON.stringify({
-          status: nextStatus,
-          remarks: verifyRemarks.trim(),
-          actorName: activeRoleSession.name,
-          actorRole: activeRoleSession.role,
-        }),
-      });
-      showToast('ok', `${verifyCand.fullName} marked as ${nextStatus.replace(/_/g, ' ')}.`);
+      const res = await apiRequest<{ registration?: CompetitionRegistration }>(
+        `/api/admin/competition/registrations/${encodeURIComponent(target.id)}/verify`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            status: nextStatus,
+            remarks: remarksToSend,
+            actorName: 'Admin',
+            actorRole: 'SUPER_ADMIN',
+          }),
+        }
+      );
+      const updated = res?.registration;
+      setStatusOverrides((prev) => ({
+        ...prev,
+        [target.id]: {
+          status: updated?.verificationStatus || nextStatus,
+          remarks: updated?.verificationRemarks ?? remarksToSend,
+          verifiedBy: updated?.verifiedBy || 'Admin',
+          verifiedAt: updated?.verifiedAt || new Date().toISOString(),
+        },
+      }));
+      const label =
+        nextStatus === 'APPROVED'
+          ? 'Verified & Approved'
+          : nextStatus === 'REJECTED'
+            ? 'Declined'
+            : nextStatus === 'CORRECTION_REQUIRED'
+              ? 'marked for Correction'
+              : 'moved to Verification Requests';
+      showToast('ok', `${target.fullName} — ${label}.`);
       setVerifyCand(null);
       setVerifyRemarks('');
+      setVerifyError('');
       await onRefresh();
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Verification failed.');
+      const msg = err instanceof Error ? err.message : 'Verification failed.';
+      setVerifyError(msg);
+      showToast('err', msg);
     } finally {
       setVerifyingSaving(false);
     }
@@ -625,22 +700,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
       await onRefresh();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Delete failed.');
-    }
-  };
-
-  const handleAdmitPublishAllApproved = async () => {
-    try {
-      const res = await apiRequest<{ affected: number }>(
-        '/api/admin/competition/admit-cards/publish',
-        {
-          method: 'POST',
-          body: JSON.stringify({ mode: 'bulk_approved', actorName: activeRoleSession.name }),
-        }
-      );
-      showToast('ok', `Published Admit Cards for ${res.affected} approved student(s).`);
-      await onRefresh();
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Publish failed.');
     }
   };
 
@@ -713,7 +772,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
         '/api/admin/competition/exam/allocate',
         {
           method: 'POST',
-          body: JSON.stringify({ reassignRollNumbers: false, onlyApproved: true, actorName: activeRoleSession.name }),
+          body: JSON.stringify({ reassignRollNumbers: false, onlyApproved: true, actorName: 'Admin' }),
         }
       );
       showToast('ok', `Allocated ${res.allocated} student(s) across ${res.centreCount} centre(s).`);
@@ -756,7 +815,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             tieBreakRule: draft.sacTieBreakRule || 'OLDER_DOB_FIRST',
             passPercentage: draft.sacPassPercentage ?? 33,
             publishResults: publishOverride !== undefined ? publishOverride : draft.sacResultsPublished,
-            actorName: activeRoleSession.name,
+            actorName: 'Admin',
           }),
         }
       );
@@ -772,11 +831,19 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
   const handleIssueCertificates = async (mode: 'bulk_present' | 'bulk_winners' | 'bulk_merit') => {
     setCertIssuing(true);
     try {
-      const res = await apiRequest<{ issued: number }>('/api/admin/competition/certificates/issue', {
-        method: 'POST',
-        body: JSON.stringify({ mode, actorName: activeRoleSession.name }),
-      });
-      showToast('ok', `Issued ${res.issued} official QR certificate numbers.`);
+      const res = await apiRequest<{ issued: number; maxRank?: number }>(
+        '/api/admin/competition/certificates/issue',
+        {
+          method: 'POST',
+          body: JSON.stringify({ mode, maxRank: certMaxRank, actorName: 'Admin' }),
+        }
+      );
+      showToast(
+        'ok',
+        mode === 'bulk_winners'
+          ? `Issued ${res.issued} winner certificate(s) (Top ${res.maxRank ?? certMaxRank}).`
+          : `Issued ${res.issued} official QR certificate numbers.`
+      );
       await onRefresh();
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Issuance failed.');
@@ -847,7 +914,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
         body: JSON.stringify(newStaffForm),
       });
       setAddStaffOpen(false);
-      setNewStaffForm({ fullName: '', bloodGroup: 'B+', role: STAFF_ROLES[0], address: '', photoUrl: '' });
+      setNewStaffForm({ fullName: '', mobile: '', bloodGroup: 'B+', role: STAFF_ROLES[0], address: '', photoUrl: '' });
       setStaffIdModal(res.staff);
       showToast('ok', `Staff ID Card created: ${res.staff.staffId}`);
       await onRefresh();
@@ -911,61 +978,10 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
     }
   };
 
-  const handleCreateRoleAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreatingRole(true);
-    try {
-      await apiRequest('/api/admin/competition/roles', {
-        method: 'POST',
-        body: JSON.stringify(newRoleForm),
-      });
-      setNewRoleForm({ name: '', accessId: '', password: '', role: 'VERIFICATION_OFFICER' });
-      showToast('ok', 'Officer role account created.');
-      await onRefresh();
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Failed to create role.');
-    } finally {
-      setCreatingRole(false);
-    }
-  };
-
-  const handleDeleteRoleAccount = async (id: string) => {
-    try {
-      await apiRequest(`/api/admin/competition/roles/${id}`, { method: 'DELETE' });
-      showToast('ok', 'Role removed.');
-      await onRefresh();
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Remove failed.');
-    }
-  };
-
-  const handleSwitchRoleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSwitchingRole(true);
-    try {
-      const res = await apiRequest<{ roleAccount: SacRoleAccount }>('/api/admin/competition/roles/verify', {
-        method: 'POST',
-        body: JSON.stringify(switchCreds),
-      });
-      setActiveRoleSession({
-        name: res.roleAccount.name,
-        role: res.roleAccount.role,
-        accessId: res.roleAccount.accessId,
-      });
-      setSwitchRoleModal(false);
-      setSwitchCreds({ accessId: '', password: '' });
-      showToast('ok', `Switched to ${res.roleAccount.name}.`);
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Invalid officer credentials.');
-    } finally {
-      setSwitchingRole(false);
-    }
-  };
-
   // --- Settings Media Upload Helpers ---
   const handleAssetUpload = async (
     file: File | undefined,
-    target: 'sacLogo' | 'ashokaStambh' | 'footerLogo' | 'gallery'
+    target: 'sacLogo' | 'ashokaStambh' | 'footerLogo' | 'gallery' | 'donationQr'
   ) => {
     if (!file) return;
     setUploadingAsset(target);
@@ -977,6 +993,8 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
         await handleSaveSettings(undefined, { sacAshokaStambhUrl: url }, 'Ashoka Stambh back-side pillar image updated!');
       } else if (target === 'footerLogo') {
         await handleSaveSettings(undefined, { sacFooterLogoUrl: url }, 'Document Footer Logo updated!');
+      } else if (target === 'donationQr') {
+        await handleSaveSettings(undefined, { sacDonationQrUrl: url }, 'Free Competition Donation QR updated globally!');
       } else if (target === 'gallery') {
         const nextGallery = [
           {
@@ -1014,9 +1032,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
       {/* Standalone fallback underline tab bar only when not controlled by unified sticky header */}
       {!activeTab && (
         <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-800 overflow-x-auto no-scrollbar print:hidden">
-          {tabs
-            .filter((tb) => allowedTabs.includes(tb.id))
-            .map((tb) => {
+          {tabs.map((tb) => {
               const active = subTab === tb.id;
               return (
                 <button
@@ -1053,12 +1069,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                 <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
                   Operations Overview
                 </h2>
-                {activeRoleSession.role !== 'SUPER_ADMIN' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#0F2C5C] dark:text-blue-300 text-[10px] font-extrabold">
-                    <Shield className="w-3 h-3" />
-                    {activeRoleSession.name}
-                  </span>
-                )}
               </div>
               <p className="text-xs sm:text-sm font-semibold text-[#8B1E1E] dark:text-amber-400">
                 {branding.compTitle} · Exam: {formatDisplayDate(cafeSettings.competitionExamDate)}
@@ -1069,7 +1079,10 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
               {analytics.pending > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSubTab('applications')}
+                  onClick={() => {
+                    setVerifySection('requests');
+                    setSubTab('applications');
+                  }}
                   className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
                 >
                   Review {analytics.pending} Pending Verification{analytics.pending > 1 ? 's' : ''} →
@@ -1113,23 +1126,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                 {staffOpen ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                 Staff Portal: {staffOpen ? 'OPEN' : 'CLOSED'}
               </button>
-              {activeRoleSession.role !== 'SUPER_ADMIN' ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveRoleSession({ name: 'Super Admin', role: 'SUPER_ADMIN' })}
-                  className="px-3 py-2 rounded-xl bg-amber-100 text-[#8B1E1E] text-xs font-bold cursor-pointer"
-                >
-                  Super Admin
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setSwitchRoleModal(true)}
-                  className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
-                >
-                  Switch Role
-                </button>
-              )}
             </div>
           </div>
 
@@ -1154,7 +1150,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                setStatusFilter('SUBMITTED');
+                setVerifySection('requests');
                 setSubTab('applications');
               }}
               className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 hover:border-amber-300 p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
@@ -1173,7 +1169,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             <button
               type="button"
               onClick={() => {
-                setStatusFilter('APPROVED');
+                setVerifySection('verified');
                 setSubTab('applications');
               }}
               className="rounded-2xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 hover:border-emerald-300 p-5 flex items-center gap-4 text-left transition-colors cursor-pointer"
@@ -1498,7 +1494,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
         </div>
       )}
 
-      {/* ======================== TAB 2: VERIFICATIONS & APPLICATIONS ======================== */}
+      {/* ======================== TAB 2: VERIFICATIONS (3 Sections: Requests / Verified / Declined) ======================== */}
       {subTab === 'applications' && (
         <div className="space-y-5 animate-view-enter print:hidden">
           <div>
@@ -1506,49 +1502,115 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
               Student Verifications &amp; Applications
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-              Verify submitted forms, approve or request corrections, and generate single or bulk A5/A4/4x6 Admit Cards &amp; A4 Forms.
+              Review pending requests, verify or decline applications, and download single or bulk Admit Cards &amp; Forms.
             </p>
           </div>
+
+          {/* 3 Section Tabs: Verification Requests | Verified | Declined */}
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setVerifySection('requests')}
+              className={`rounded-2xl px-3 py-3 border text-left transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 ${
+                verifySection === 'requests'
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 text-amber-900 dark:text-amber-200 shadow-xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+              }`}
+            >
+              <span className="text-[11px] sm:text-xs font-extrabold leading-tight">
+                Verification Requests
+              </span>
+              <span
+                className={`self-start sm:self-auto px-2 py-0.5 rounded-full text-[11px] font-extrabold font-mono-num ${
+                  verificationBuckets.requests.length > 0
+                    ? 'bg-[#D92D20] text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {verificationBuckets.requests.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setVerifySection('verified')}
+              className={`rounded-2xl px-3 py-3 border text-left transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 ${
+                verifySection === 'verified'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 text-emerald-900 dark:text-emerald-200 shadow-xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+              }`}
+            >
+              <span className="text-[11px] sm:text-xs font-extrabold leading-tight">
+                Verified
+              </span>
+              <span
+                className={`self-start sm:self-auto px-2 py-0.5 rounded-full text-[11px] font-extrabold font-mono-num ${
+                  verifySection === 'verified' || verificationBuckets.verified.length > 0
+                    ? 'bg-emerald-700 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {verificationBuckets.verified.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setVerifySection('declined')}
+              className={`rounded-2xl px-3 py-3 border text-left transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 ${
+                verifySection === 'declined'
+                  ? 'bg-red-50 dark:bg-red-950/50 border-red-400 text-red-900 dark:text-red-200 shadow-xs'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+              }`}
+            >
+              <span className="text-[11px] sm:text-xs font-extrabold leading-tight">
+                Declined
+              </span>
+              <span
+                className={`self-start sm:self-auto px-2 py-0.5 rounded-full text-[11px] font-extrabold font-mono-num ${
+                  verifySection === 'declined' || verificationBuckets.declined.length > 0
+                    ? 'bg-red-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {verificationBuckets.declined.length}
+              </span>
+            </button>
+          </div>
+
           {/* Bulk Actions & Search Bar */}
           <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
               <button
                 type="button"
                 disabled={filteredCandidates.length === 0}
                 onClick={() => setBulkModal({ open: true, mode: 'admit' })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                title="Bulk Admit Cards (A5/A4/4x6)"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#8B1E1E] hover:bg-[#7F1D1D] text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                <Ticket className="w-3.5 h-3.5" />
-                Bulk Admit Cards (A5/A4/4x6)
+                <Ticket className="w-3.5 h-3.5 shrink-0" />
+                Bulk Admit Cards
               </button>
               <button
                 type="button"
                 disabled={filteredCandidates.length === 0}
                 onClick={() => setBulkModal({ open: true, mode: 'slip' })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                <FileText className="w-3.5 h-3.5" />
-                Bulk A4 Forms / Receipts
-              </button>
-              <button
-                type="button"
-                onClick={handleAdmitPublishAllApproved}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Publish Approved Admit Cards
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                Bulk Receipts
               </button>
               <button
                 type="button"
                 onClick={() => setPrintReportType('registration')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
                 9-Report Center
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="sm:col-span-2 relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -1571,130 +1633,203 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                   </option>
                 ))}
               </select>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | SacVerificationStatus)}
-                className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="SUBMITTED">Submitted</option>
-                <option value="APPROVED">Approved</option>
-                <option value="CORRECTION_REQUIRED">Correction Required</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
             </div>
           </div>
 
           {/* Applications List */}
           {filteredCandidates.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">
-              No student applications found for this filter.
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-1">
+              <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                {verifySection === 'requests'
+                  ? 'No pending verification requests'
+                  : verifySection === 'verified'
+                    ? 'No verified applications yet'
+                    : 'No declined applications'}
+              </p>
+              <p className="text-xs text-slate-500">
+                {verifySection === 'requests'
+                  ? 'All submitted forms have been reviewed.'
+                  : verifySection === 'verified'
+                    ? 'Verified forms will appear here automatically.'
+                    : 'Declined forms will appear here automatically.'}
+              </p>
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredCandidates.map((cand) => (
-                <div
-                  key={cand.id}
-                  className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                >
-                  <div className="flex items-start gap-3.5 min-w-0">
-                    {cand.photoUrl ? (
+              {filteredCandidates.map((cand) => {
+                const status = cand.verificationStatus || 'SUBMITTED';
+                const badgeText =
+                  status === 'APPROVED'
+                    ? 'VERIFIED'
+                    : status === 'REJECTED'
+                      ? 'DECLINED'
+                      : status === 'CORRECTION_REQUIRED'
+                        ? 'CORRECTION REQUIRED'
+                        : 'PENDING';
+                return (
+                  <div
+                    key={cand.id}
+                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      {cand.photoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({
+                              url: cand.photoUrl,
+                              title: cand.fullName,
+                              subtitle: `${cand.registrationNo} · ${cand.className}`,
+                            })
+                          }
+                          className="shrink-0 cursor-pointer"
+                        >
+                          <img
+                            src={cand.photoUrl}
+                            alt={cand.fullName}
+                            className="w-14 h-16 rounded-xl object-cover border border-slate-200"
+                          />
+                        </button>
+                      ) : (
+                        <div className="w-14 h-16 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                          Photo
+                        </div>
+                      )}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                            {cand.fullName}
+                          </h4>
+                          <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${statusPillStyle(status)}`}>
+                            {badgeText}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">
+                          S/D: <strong>{cand.fatherName}</strong> · <strong>{cand.className}</strong> · {cand.schoolName}
+                        </p>
+                        <p className="text-[11px] font-mono-num text-slate-500">
+                          Roll: <strong>{cand.rollNumber}</strong> · Reg: {cand.registrationNo} · Mob: {cand.mobile}
+                        </p>
+                        {cand.verificationRemarks && (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1 rounded-lg inline-block">
+                            <strong>Note:</strong> {cand.verificationRemarks}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {verifySection === 'requests' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={verifyingSaving}
+                            onClick={() => {
+                              setVerifyError('');
+                              setVerifyModalMode('verify');
+                              setVerifyCand(cand);
+                              setVerifyRemarks(cand.verificationRemarks || '');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Verify
+                          </button>
+                          <button
+                            type="button"
+                            disabled={verifyingSaving}
+                            onClick={() => {
+                              setVerifyError('');
+                              setVerifyModalMode('decline');
+                              setVerifyCand(cand);
+                              setVerifyRemarks(cand.verificationRemarks || '');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 dark:bg-red-950/50 border border-red-300 text-red-700 dark:text-red-300 text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Decline
+                          </button>
+                        </>
+                      )}
+                      {verifySection === 'verified' && (
+                        <button
+                          type="button"
+                          disabled={verifyingSaving}
+                          onClick={() => {
+                            setVerifyError('');
+                            setVerifyModalMode('decline');
+                            setVerifyCand(cand);
+                            setVerifyRemarks(cand.verificationRemarks || '');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          Change Status
+                        </button>
+                      )}
+                      {verifySection === 'declined' && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={verifyingSaving}
+                            onClick={() => void handleSubmitVerification('APPROVED', cand, '')}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Verify Now
+                          </button>
+                          <button
+                            type="button"
+                            disabled={verifyingSaving}
+                            onClick={() => void handleSubmitVerification('SUBMITTED', cand, '')}
+                            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            Restore
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() =>
-                          setPreviewDoc({
-                            url: cand.photoUrl,
-                            title: cand.fullName,
-                            subtitle: `${cand.registrationNo} · ${cand.className}`,
-                          })
-                        }
-                        className="shrink-0 cursor-pointer"
+                        onClick={() => setDocModal({ open: true, mode: 'admit', reg: cand })}
+                        className="px-3 py-1.5 rounded-lg bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
                       >
-                        <img
-                          src={cand.photoUrl}
-                          alt={cand.fullName}
-                          className="w-14 h-16 rounded-xl object-cover border border-slate-200"
-                        />
+                        Admit Card
                       </button>
-                    ) : (
-                      <div className="w-14 h-16 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] text-slate-400 shrink-0">
-                        Photo
-                      </div>
-                    )}
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                          {cand.fullName}
-                        </h4>
-                        <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${statusPillStyle(cand.verificationStatus)}`}>
-                          {cand.verificationStatus || 'SUBMITTED'}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-400">
-                        S/D: <strong>{cand.fatherName}</strong> · <strong>{cand.className}</strong> · {cand.schoolName}
-                      </p>
-                      <p className="text-[11px] font-mono-num text-slate-500">
-                        Roll: <strong>{cand.rollNumber}</strong> · Reg: {cand.registrationNo} · Mob: {cand.mobile}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setDocModal({ open: true, mode: 'slip', reg: cand })}
+                        className="px-3 py-1.5 rounded-lg bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                      >
+                        Form Receipt
+                      </button>
+                      <a
+                        href={buildWhatsAppUrl(
+                          cand.mobile,
+                          `Namaste ${cand.fullName}, your Samrat Ashok Club form (${cand.registrationNo}) Roll No: ${cand.rollNumber} is ${status === 'APPROVED' ? 'verified' : status === 'REJECTED' ? 'declined' : 'received'}. Exam Date: ${formatDisplayDate(cafeSettings.competitionExamDate)}.`
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="p-2 rounded-lg bg-[#16A34A] text-white"
+                        title="Send WhatsApp"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setEditCand(cand)}
+                        className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
+                        title="Edit"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCandidate(cand)}
+                        className="p-2 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        title="Delete"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setVerifyCand(cand);
-                        setVerifyRemarks(cand.verificationRemarks || '');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-300 text-[#8B1E1E] dark:text-amber-300 text-xs font-bold cursor-pointer"
-                    >
-                      Verify
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDocModal({ open: true, mode: 'admit', reg: cand })}
-                      className="px-3 py-1.5 rounded-lg bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-                    >
-                      Admit Card
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDocModal({ open: true, mode: 'slip', reg: cand })}
-                      className="px-3 py-1.5 rounded-lg bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
-                    >
-                      A4 Form
-                    </button>
-                    <a
-                      href={buildWhatsAppUrl(
-                        cand.mobile,
-                        `Namaste ${cand.fullName}, your Samrat Ashok Club form (${cand.registrationNo}) Roll No: ${cand.rollNumber} is registered. Exam Date: ${formatDisplayDate(cafeSettings.competitionExamDate)}.`
-                      )}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="p-2 rounded-lg bg-[#16A34A] text-white"
-                      title="Send WhatsApp"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setEditCand(cand)}
-                      className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 cursor-pointer"
-                      title="Edit"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCandidate(cand)}
-                      className="p-2 rounded-lg text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                      title="Delete"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1984,7 +2119,29 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             </div>
 
             {certStudioView === 'certificate' && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-1">
+                  <span className="px-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    Ranks: 1st–{formatOrdinal(certMaxRank)}
+                  </span>
+                  {certMaxRank > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUpdateCertMaxRank(certMaxRank - 1)}
+                      className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-200 text-[11px] font-extrabold cursor-pointer"
+                      title="Remove last extra position"
+                    >
+                      −
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateCertMaxRank(certMaxRank + 1)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-extrabold cursor-pointer"
+                  >
+                    + Add {formatOrdinal(certMaxRank + 1)}
+                  </button>
+                </div>
                 <button
                   type="button"
                   disabled={certIssuing}
@@ -1999,7 +2156,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                   onClick={() => handleIssueCertificates('bulk_winners')}
                   className="px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer"
                 >
-                  Issue Winner Certs (Top 3)
+                  Issue Winner Certs (Top {certMaxRank})
                 </button>
               </div>
             )}
@@ -2010,6 +2167,8 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
               registrations={registrations}
               cafeSettings={cafeSettings}
               settings={settings}
+              maxRank={certMaxRank}
+              onChangeMaxRank={(nextRank) => void handleUpdateCertMaxRank(nextRank)}
               showToast={showToast}
             />
           ) : (
@@ -2086,7 +2245,9 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                       <p className="text-[11px] text-slate-500 truncate">
                         {st.role} · {st.bloodGroup}
                       </p>
-                      <p className="text-[10px] font-mono-num text-slate-500">{st.staffId}</p>
+                      <p className="text-[10px] font-mono-num text-slate-500">
+                        {st.staffId}{st.mobile ? ` · +91 ${st.mobile}` : ''}
+                      </p>
                       <div className="flex items-center gap-1.5 pt-1">
                         <button
                           type="button"
@@ -2117,119 +2278,46 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             )}
           </div>
 
-          {/* Staff Portal Gate & Officer Roles */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <form
-              onSubmit={handleSaveGateCreds}
-              className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3"
-            >
-              <h3 className="font-display text-sm font-extrabold flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-[#8B1E1E]" />
-                Staff Portal Access ID &amp; Password
-              </h3>
+          {/* Staff Portal Gate Credentials */}
+          <form
+            onSubmit={handleSaveGateCreds}
+            className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3 max-w-xl"
+          >
+            <h3 className="font-display text-sm font-extrabold flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#8B1E1E]" />
+              Staff Portal Access ID &amp; Password
+            </h3>
+            <input
+              type="text"
+              value={newGateId}
+              onChange={(e) => setNewGateId(e.target.value)}
+              placeholder="Unique Staff Access ID (e.g. SAC_STAFF_2026)"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num uppercase"
+            />
+            <div className="relative">
               <input
-                type="text"
-                value={newGateId}
-                onChange={(e) => setNewGateId(e.target.value)}
-                placeholder="Unique Staff Access ID (e.g. SAC_STAFF_2026)"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num uppercase"
+                type={showNewGatePassword ? 'text' : 'password'}
+                value={newGatePassword}
+                onChange={(e) => setNewGatePassword(e.target.value)}
+                placeholder="New Password (min 6 chars)"
+                className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
               />
-              <div className="relative">
-                <input
-                  type={showNewGatePassword ? 'text' : 'password'}
-                  value={newGatePassword}
-                  onChange={(e) => setNewGatePassword(e.target.value)}
-                  placeholder="New Password (min 6 chars)"
-                  className="w-full px-3 py-2 pr-9 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewGatePassword((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 cursor-pointer"
-                >
-                  {showNewGatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
               <button
-                type="submit"
-                disabled={savingGateCreds}
-                className="px-4 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+                type="button"
+                onClick={() => setShowNewGatePassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 cursor-pointer"
               >
-                {savingGateCreds ? 'Updating...' : 'Update Staff Gate Credentials'}
+                {showNewGatePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
-            </form>
-
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-              <h3 className="font-display text-sm font-extrabold flex items-center gap-2">
-                <Shield className="w-4 h-4 text-[#0F2C5C]" />
-                Officer Role Accounts ({sacRoleAccounts.length})
-              </h3>
-              <form onSubmit={handleCreateRoleAccount} className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={newRoleForm.name}
-                  onChange={(e) => setNewRoleForm((p) => ({ ...p, name: e.target.value }))}
-                  placeholder="Officer Name"
-                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                />
-                <input
-                  type="text"
-                  required
-                  value={newRoleForm.accessId}
-                  onChange={(e) => setNewRoleForm((p) => ({ ...p, accessId: e.target.value }))}
-                  placeholder="Access ID"
-                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num"
-                />
-                <input
-                  type="password"
-                  required
-                  value={newRoleForm.password}
-                  onChange={(e) => setNewRoleForm((p) => ({ ...p, password: e.target.value }))}
-                  placeholder="Password"
-                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                />
-                <select
-                  value={newRoleForm.role}
-                  onChange={(e) => setNewRoleForm((p) => ({ ...p, role: e.target.value as SacAdminRole }))}
-                  className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
-                >
-                  <option value="VERIFICATION_OFFICER">Verification Officer</option>
-                  <option value="REGISTRATION_MANAGER">Registration Manager</option>
-                  <option value="EXAMINATION_MANAGER">Exam Manager</option>
-                  <option value="RESULT_MANAGER">Result Manager</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={creatingRole}
-                  className="col-span-2 py-2 rounded-xl bg-[#0B4F28] text-white text-xs font-bold cursor-pointer"
-                >
-                  {creatingRole ? 'Adding...' : 'Add Officer Role'}
-                </button>
-              </form>
-              {sacRoleAccounts.length > 0 && (
-                <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                  {sacRoleAccounts.map((ra) => (
-                    <div
-                      key={ra.id}
-                      className="flex items-center justify-between text-xs bg-slate-50 dark:bg-slate-800 px-3 py-1.5 rounded-lg"
-                    >
-                      <span>
-                        <strong>{ra.name}</strong> ({ra.accessId}) · {ra.role.replace(/_/g, ' ')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRoleAccount(ra.id)}
-                        className="text-red-600 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
-          </div>
+            <button
+              type="submit"
+              disabled={savingGateCreds}
+              className="px-4 py-2 rounded-xl bg-[#0F2C5C] text-white text-xs font-bold cursor-pointer"
+            >
+              {savingGateCreds ? 'Updating...' : 'Update Staff Gate Credentials'}
+            </button>
+          </form>
         </div>
       )}
 
@@ -2242,7 +2330,7 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                 All SAC Text, Logos, Classes, Footer, Social Links &amp; Gallery are Editable Here
               </h3>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Changes reflect immediately across SAC User Portal, A4 Receipts, Admit Cards, Staff ID Cards, Certificates &amp; Letter Pad.
+                Changes reflect immediately across SAC User Portal, Receipts, Admit Cards, Staff ID Cards, Certificates &amp; Letter Pad.
               </p>
             </div>
             <button
@@ -2599,15 +2687,26 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                 { key: 'sacSocialFacebook', label: 'SAC Facebook URL' },
                 { key: 'sacSocialInstagram', label: 'SAC Instagram URL' },
                 { key: 'sacSocialTelegram', label: 'SAC Telegram URL' },
-                { key: 'sacSocialWhatsapp', label: 'SAC WhatsApp Group / Channel URL' },
+                { key: 'sacSocialWhatsapp', label: 'SAC WhatsApp Group Invite URL' },
               ].map((s) => (
                 <div key={s.key}>
                   <label className="text-[11px] font-bold block mb-1">{s.label}</label>
                   <input
                     type="url"
-                    value={String((draft as unknown as Record<string, unknown>)[s.key] || '')}
+                    value={
+                      s.key === 'sacSocialWhatsapp'
+                        ? String(
+                            draft.sacSocialWhatsapp ??
+                              'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2'
+                          )
+                        : String((draft as unknown as Record<string, unknown>)[s.key] || '')
+                    }
                     onChange={(e) => setDraft((p) => ({ ...p, [s.key]: e.target.value }))}
-                    placeholder="Leave empty to hide icon"
+                    placeholder={
+                      s.key === 'sacSocialWhatsapp'
+                        ? 'https://chat.whatsapp.com/...'
+                        : 'Leave empty to hide icon'
+                    }
                     className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
                   />
                 </div>
@@ -2676,6 +2775,153 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             )}
           </div>
 
+          {/* 5B. Free Competition Donation QR & UPI (Global Floating Widget) */}
+          <div className="rounded-3xl bg-amber-50/60 dark:bg-amber-950/20 border-2 border-amber-300/80 dark:border-amber-800 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="font-display text-sm font-extrabold text-[#8B1E1E] dark:text-amber-300 flex items-center gap-2">
+                  <HeartHandshake className="w-4 h-4" />
+                  5B. Free Competition Donation QR &amp; UPI (Global Widget)
+                </h4>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Shown outside all panels and inside User Panels only (never in Admin Panels). Defaults to your Library Admin QR &amp; UPI ID.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.sacDonationEnabled !== false}
+                    onChange={(e) => setDraft((p) => ({ ...p, sacDonationEnabled: e.target.checked }))}
+                    className="accent-[#8B1E1E]"
+                  />
+                  Show Donate Button
+                </label>
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-700 text-xs font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={draft.sacDonationShowInLibrary !== false}
+                    onChange={(e) =>
+                      setDraft((p) => ({ ...p, sacDonationShowInLibrary: e.target.checked }))
+                    }
+                    className="accent-[#0F2C5C]"
+                  />
+                  Show in Library User Panel
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+              {/* QR Preview & Upload */}
+              <div className="md:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 p-4 flex flex-col items-center gap-3 text-center">
+                {draft.sacDonationQrUrl || settings.paymentQrUrl ? (
+                  <img
+                    src={draft.sacDonationQrUrl || settings.paymentQrUrl || ''}
+                    alt="Active Donation QR"
+                    className="w-36 h-36 object-contain rounded-xl border border-slate-200 bg-white p-1"
+                  />
+                ) : (
+                  <div className="w-36 h-36 rounded-xl bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center gap-1 text-slate-400">
+                    <QrCode className="w-8 h-8" />
+                    <span className="text-[10px] font-semibold">Auto UPI QR</span>
+                  </div>
+                )}
+                <span
+                  className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
+                    draft.sacDonationQrUrl
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                  }`}
+                >
+                  {draft.sacDonationQrUrl ? 'Custom SAC QR Active' : 'Using Library Admin Default QR'}
+                </span>
+                <div className="flex flex-wrap justify-center gap-2 w-full">
+                  <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#8B1E1E] hover:bg-[#7F1D1D] text-white text-[11px] font-bold cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingAsset === 'donationQr' ? 'Uploading...' : 'Upload / Change QR'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        void handleAssetUpload(f, 'donationQr');
+                      }}
+                    />
+                  </label>
+                  {draft.sacDonationQrUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSaveSettings(
+                          undefined,
+                          { sacDonationQrUrl: null },
+                          'Reset to Library Admin default QR!'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Use Library QR
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* UPI & Text Fields */}
+              <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold block mb-1">
+                    Donation UPI ID (Blank = Library UPI: {settings.upiId || 'Not set'})
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.sacDonationUpiId || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, sacDonationUpiId: e.target.value }))}
+                    placeholder={settings.upiId || 'example@upi'}
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold block mb-1">Donation Popup Heading</label>
+                  <input
+                    type="text"
+                    value={draft.sacDonationTitle || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, sacDonationTitle: e.target.value }))}
+                    placeholder="निःशुल्क प्रतियोगिता हेतु सहयोग"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] font-bold block mb-1">Short Support Message</label>
+                  <textarea
+                    rows={2}
+                    value={draft.sacDonationNote || ''}
+                    onChange={(e) => setDraft((p) => ({ ...p, sacDonationNote: e.target.value }))}
+                    placeholder="सम्राट अशोक क्लब द्वारा निःशुल्क आयोजित प्रतियोगिता एवं पुरस्कार वितरण के लिए स्वेच्छा से सहयोग करें।"
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] font-bold block mb-1 text-emerald-700 dark:text-emerald-300">
+                    SAC WhatsApp Group Invite Link (User Panel Join Button)
+                  </label>
+                  <input
+                    type="url"
+                    value={
+                      draft.sacSocialWhatsapp ??
+                      'https://chat.whatsapp.com/DNCLiD6LfuAIDftnABDsFe?s=cl&p=a&iam=2'
+                    }
+                    onChange={(e) => setDraft((p) => ({ ...p, sacSocialWhatsapp: e.target.value }))}
+                    placeholder="https://chat.whatsapp.com/..."
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-xs font-semibold"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* 6. Safe Clear SAC Data (Backup Forced First — Image 17) */}
           <div className="rounded-3xl bg-red-50/70 dark:bg-red-950/20 border border-red-200 dark:border-red-900 p-5 space-y-3">
             <h4 className="font-display text-sm font-extrabold text-red-700 dark:text-red-300 flex items-center gap-2">
@@ -2728,10 +2974,15 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
 
       {/* ======================== MODALS ======================== */}
 
-      {/* Verification Modal */}
+      {/* Verification / Decline Modal */}
       {verifyCand && (
         <div
-          onClick={() => setVerifyCand(null)}
+          onClick={() => {
+            if (!verifyingSaving) {
+              setVerifyCand(null);
+              setVerifyError('');
+            }
+          }}
           className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
         >
           <div
@@ -2739,8 +2990,19 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             className="bg-white dark:bg-slate-900 rounded-3xl max-w-lg w-full p-5 space-y-4 border border-slate-200 dark:border-slate-800"
           >
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-extrabold">Verify: {verifyCand.fullName}</h3>
-              <button type="button" onClick={() => setVerifyCand(null)} className="p-1.5 cursor-pointer">
+              <h3 className="font-display text-base font-extrabold">
+                {verifyModalMode === 'decline'
+                  ? `Update Status: ${verifyCand.fullName}`
+                  : `Verify: ${verifyCand.fullName}`}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyCand(null);
+                  setVerifyError('');
+                }}
+                className="p-1.5 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2763,36 +3025,55 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
             <textarea
               rows={3}
               value={verifyRemarks}
-              onChange={(e) => setVerifyRemarks(e.target.value)}
-              placeholder="Remarks (Required for Correction / Rejection)"
+              onChange={(e) => {
+                setVerifyRemarks(e.target.value);
+                if (verifyError) setVerifyError('');
+              }}
+              placeholder="Remarks (Optional for Verify/Decline, required for Correction)"
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
             />
+            {verifyError && (
+              <div className="rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 px-3 py-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                {verifyError}
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 disabled={verifyingSaving}
-                onClick={() => handleSubmitVerification('APPROVED')}
-                className="py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                onClick={() => void handleSubmitVerification('APPROVED')}
+                className="py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1"
               >
-                Approve
+                {verifyingSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                Verify
               </button>
               <button
                 type="button"
                 disabled={verifyingSaving}
-                onClick={() => handleSubmitVerification('CORRECTION_REQUIRED')}
-                className="py-2 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                onClick={() => void handleSubmitVerification('CORRECTION_REQUIRED')}
+                className="py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
               >
                 Correction
               </button>
               <button
                 type="button"
                 disabled={verifyingSaving}
-                onClick={() => handleSubmitVerification('REJECTED')}
-                className="py-2 rounded-xl bg-red-600 text-white text-xs font-bold cursor-pointer"
+                onClick={() => void handleSubmitVerification('REJECTED')}
+                className="py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
               >
-                Reject
+                Decline
               </button>
             </div>
+            {verifyCand.verificationStatus === 'APPROVED' && (
+              <button
+                type="button"
+                disabled={verifyingSaving}
+                onClick={() => void handleSubmitVerification('SUBMITTED')}
+                className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                Move Back to Verification Requests
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -2901,6 +3182,17 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
               placeholder="Member Full Name *"
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs"
             />
+            <input
+              type="tel"
+              required
+              maxLength={10}
+              value={newStaffForm.mobile}
+              onChange={(e) =>
+                setNewStaffForm((p) => ({ ...p, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) }))
+              }
+              placeholder="10-Digit Mobile Number *"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs font-mono-num"
+            />
             <CustomSelect
               value={newStaffForm.bloodGroup}
               onChange={(val) => setNewStaffForm((p) => ({ ...p, bloodGroup: val }))}
@@ -2981,6 +3273,16 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs"
             />
             <input
+              type="tel"
+              maxLength={10}
+              value={editStaff.mobile || ''}
+              onChange={(e) =>
+                setEditStaff({ ...editStaff, mobile: e.target.value.replace(/\D/g, '').slice(0, 10) })
+              }
+              placeholder="10-Digit Mobile Number"
+              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs font-mono-num"
+            />
+            <input
               type="text"
               value={editStaff.role}
               onChange={(e) => setEditStaff({ ...editStaff, role: e.target.value })}
@@ -3059,54 +3361,6 @@ export const SamratAshokAdminPanel: React.FC<SamratAshokAdminPanelProps> = ({
                 className="px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold cursor-pointer disabled:opacity-40"
               >
                 {resettingData ? 'Clearing...' : 'Confirm Clear'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Switch Officer Role Modal */}
-      {switchRoleModal && (
-        <div
-          onClick={() => setSwitchRoleModal(false)}
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSwitchRoleSubmit}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-sm w-full p-5 space-y-3 border"
-          >
-            <h3 className="font-display text-base font-extrabold">Officer Role Login</h3>
-            <input
-              type="text"
-              required
-              value={switchCreds.accessId}
-              onChange={(e) => setSwitchCreds((p) => ({ ...p, accessId: e.target.value }))}
-              placeholder="Officer Access ID"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs"
-            />
-            <input
-              type="password"
-              required
-              value={switchCreds.password}
-              onChange={(e) => setSwitchCreds((p) => ({ ...p, password: e.target.value }))}
-              placeholder="Password"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border text-xs"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setSwitchRoleModal(false)}
-                className="px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={switchingRole}
-                className="px-4 py-2 rounded-xl bg-[#8B1E1E] text-white text-xs font-bold cursor-pointer"
-              >
-                {switchingRole ? 'Checking...' : 'Switch Session'}
               </button>
             </div>
           </form>

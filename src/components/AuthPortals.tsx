@@ -6,16 +6,28 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   MonitorSmartphone,
   Phone,
+  RefreshCw,
   ShieldCheck,
   User,
   UserPlus,
   X,
 } from 'lucide-react';
 import { apiRequest, evaluatePasswordStrength } from '../lib/api';
+import {
+  checkEmailVerifiedAndGetToken,
+  formatFirebaseAuthError,
+  isClientFirebaseConfigured,
+  resendCurrentUserVerificationEmail,
+  sendFirebasePasswordResetEmailForExisting,
+  signOutFirebaseQuietly,
+  startEmailLinkVerificationForReset,
+  verifyGoogleEmailForReset,
+} from '../lib/firebase';
 import { getSavedAuthTab, saveAuthTab } from '../lib/appState';
 import { useBackStep } from '../lib/backNavigation';
 import type {
@@ -80,13 +92,46 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
   );
   useBackStep(forgotOpen, () => setForgotOpen(false), 40, 'forgot-password-modal');
   const [forgotMobile, setForgotMobile] = useState('');
+  const [forgotEmail, setForgotEmail] = useState('');
   const [forgotNewPass, setForgotNewPass] = useState('');
   const [forgotConfirmPass, setForgotConfirmPass] = useState('');
   const [showForgotPass, setShowForgotPass] = useState(false);
   const [showForgotConfirm, setShowForgotConfirm] = useState(false);
   const [forgotMsg, setForgotMsg] = useState('');
   const [forgotErr, setForgotErr] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [emailVerifyStep, setEmailVerifyStep] = useState<'choose' | 'link_sent' | 'existing_user' | 'google_verified'>('choose');
+  const [verifiedEmailAddr, setVerifiedEmailAddr] = useState('');
+  const [verifiedIdToken, setVerifiedIdToken] = useState('');
+  const [needsMobileDisambig, setNeedsMobileDisambig] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const forgotPassRules = evaluatePasswordStrength(forgotNewPass);
+  const passwordResetMode = settings.passwordResetMode || 'email';
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resendCooldown]);
+
+  const resetForgotModalState = () => {
+    setForgotErr('');
+    setForgotMsg('');
+    setForgotLoading(false);
+    setEmailVerifyStep('choose');
+    setVerifiedEmailAddr('');
+    setVerifiedIdToken('');
+    setNeedsMobileDisambig(false);
+    setResendCooldown(0);
+  };
+
+  const closeForgotModal = () => {
+    setForgotOpen(false);
+    resetForgotModalState();
+    void signOutFirebaseQuietly();
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +224,182 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
       setForgotConfirmPass('');
     } catch (err) {
       setForgotErr(err instanceof Error ? err.message : 'Failed to submit request.');
+    }
+  };
+
+  const completeVerifiedEmailPasswordReset = async (token: string, desiredPass: string) => {
+    const res = await apiRequest<{
+      ok: boolean;
+      message: string;
+      mobile?: string;
+    }>('/api/auth/forgot-password/complete-email-reset', {
+      method: 'POST',
+      body: JSON.stringify({
+        firebaseIdToken: token,
+        newPassword: desiredPass,
+        mobile: forgotMobile.trim() || undefined,
+      }),
+    });
+    if (res.mobile) setMobile(res.mobile);
+    setForgotMsg(res.message);
+    setForgotNewPass('');
+    setForgotConfirmPass('');
+    setNeedsMobileDisambig(false);
+    setVerifiedIdToken('');
+    setEmailVerifyStep('choose');
+    void signOutFirebaseQuietly();
+  };
+
+  const handleGoogleVerify = async () => {
+    setForgotErr('');
+    setForgotMsg('');
+    setForgotLoading(true);
+    try {
+      const { idToken, email } = await verifyGoogleEmailForReset();
+      setVerifiedIdToken(idToken);
+      setVerifiedEmailAddr(email);
+      setForgotEmail(email);
+      setEmailVerifyStep('google_verified');
+      setForgotMsg(`Google email verified (${email}). Ab apna naya password set karein.`);
+    } catch (err) {
+      setForgotErr(formatFirebaseAuthError(err));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleGoogleFinalReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotErr('');
+    setForgotMsg('');
+    if (!verifiedIdToken) {
+      setForgotErr('Pehle Google email verify karein.');
+      return;
+    }
+    if (!forgotPassRules.valid) {
+      setForgotErr('New password must meet all Required Password Standards.');
+      return;
+    }
+    if (forgotNewPass !== forgotConfirmPass) {
+      setForgotErr('New Password and Confirm Password do not match.');
+      return;
+    }
+    if (needsMobileDisambig && !/^\d{10}$/.test(forgotMobile)) {
+      setForgotErr('Please enter your 10-digit registered mobile number.');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      await completeVerifiedEmailPasswordReset(verifiedIdToken, forgotNewPass);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password.';
+      if (msg.toLowerCase().includes('multiple student accounts')) {
+        setNeedsMobileDisambig(true);
+      }
+      setForgotErr(msg);
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleSendEmailVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotErr('');
+    setForgotMsg('');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
+      setForgotErr('Please enter your registered Gmail / Email address.');
+      return;
+    }
+    if (!forgotPassRules.valid) {
+      setForgotErr('New password must meet all Required Password Standards.');
+      return;
+    }
+    if (forgotNewPass !== forgotConfirmPass) {
+      setForgotErr('New Password and Confirm Password do not match.');
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const out = await startEmailLinkVerificationForReset(forgotEmail, forgotNewPass);
+      if (out.status === 'already_verified' && out.idToken) {
+        await completeVerifiedEmailPasswordReset(out.idToken, forgotNewPass);
+      } else if (out.status === 'existing_account') {
+        setEmailVerifyStep('existing_user');
+        setForgotErr(
+          'Ye email pehle se Firebase par registered hai. Sabse aasan tareeka: "Verify with Google (1-Tap)" click karein, ya niche "Send Reset Link" use karein.'
+        );
+      } else {
+        setVerifiedEmailAddr(out.email);
+        setEmailVerifyStep('link_sent');
+        setResendCooldown(60);
+        setForgotMsg(
+          `Verification link bhej diya gaya hai: ${out.email}. Inbox ke saath Spam / Promotions folder bhi check karein!`
+        );
+      }
+    } catch (err) {
+      setForgotErr(formatFirebaseAuthError(err));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    setForgotErr('');
+    setForgotMsg('');
+    setForgotLoading(true);
+    try {
+      const res = await checkEmailVerifiedAndGetToken();
+      if (!res.verified || !res.idToken) {
+        setForgotErr(
+          'Email abhi verify nahi hua hai. Kripya apna Inbox / Spam folder kholkar link par click karein, phir dubara yeh button dabayein.'
+        );
+        return;
+      }
+      await completeVerifiedEmailPasswordReset(res.idToken, forgotNewPass);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Verification check failed.';
+      if (msg.toLowerCase().includes('multiple student accounts')) {
+        setNeedsMobileDisambig(true);
+      }
+      setForgotErr(msg);
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (resendCooldown > 0) return;
+    setForgotErr('');
+    setForgotLoading(true);
+    try {
+      await resendCurrentUserVerificationEmail();
+      setResendCooldown(60);
+      setForgotMsg('Verification link dubara bhej diya gaya hai. Spam folder bhi check karein.');
+    } catch (err) {
+      setForgotErr(formatFirebaseAuthError(err));
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleSendExistingResetLink = async () => {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(forgotEmail.trim())) {
+      setForgotErr('Kripya sahi Email address enter karein.');
+      return;
+    }
+    setForgotErr('');
+    setForgotLoading(true);
+    try {
+      await sendFirebasePasswordResetEmailForExisting(forgotEmail);
+      setResendCooldown(60);
+      setForgotMsg(
+        `Reset link ${forgotEmail.trim()} par bhej diya gaya hai! Link se apna password set karke upar wahi password daal kar "Send Verification Link" click karein — ya seedha "Verify with Google" use karein.`
+      );
+      setEmailVerifyStep('choose');
+    } catch (err) {
+      setForgotErr(formatFirebaseAuthError(err));
+    } finally {
+      setForgotLoading(false);
     }
   };
 
@@ -568,7 +789,7 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            onClick={() => setForgotOpen(false)}
+            onClick={closeForgotModal}
             className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           >
             <motion.div
@@ -578,108 +799,439 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               exit={{ opacity: 0, scale: 0.95, y: 12 }}
               transition={{ type: 'spring', stiffness: 380, damping: 28 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-800"
+              className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200 dark:border-slate-800"
             >
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Request Password Reset
+                  {passwordResetMode === 'admin'
+                    ? 'Request Password Reset'
+                    : 'Reset Password via Email'}
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setForgotOpen(false)}
+                  onClick={closeForgotModal}
                   className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-                Enter your registered mobile and desired new password. Your request goes to the Admin Password Requests tab — your password updates only when Admin approves it.
-              </p>
-              <form onSubmit={handleForgotSubmit} className="space-y-3">
-                <input
-                  type="tel"
-                  required
-                  maxLength={10}
-                  value={forgotMobile}
-                  onChange={(e) => setForgotMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                  placeholder="10-digit registered mobile"
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-                />
-                <div className="relative">
-                  <input
-                    type={showForgotPass ? 'text' : 'password'}
-                    required
-                    minLength={8}
-                    value={forgotNewPass}
-                    onChange={(e) => setForgotNewPass(e.target.value)}
-                    placeholder="New strong password (min 8 chars)"
-                    className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowForgotPass((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    aria-label="Toggle new password"
-                  >
-                    {showForgotPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 border border-[#DCE8DF] dark:border-slate-700 text-[11px] space-y-1">
-                  <p className="font-bold text-slate-800 dark:text-slate-200">Required Password Standards</p>
-                  {[
-                    { ok: forgotPassRules.len, label: 'Minimum 8 characters' },
-                    { ok: forgotPassRules.upper, label: 'At least one uppercase letter (A-Z)' },
-                    { ok: forgotPassRules.lower, label: 'At least one lowercase letter (a-z)' },
-                    { ok: forgotPassRules.num, label: 'At least one number (0-9)' },
-                    { ok: forgotPassRules.special, label: 'At least one special character (!@#$%^&*...)' },
-                  ].map((r) => (
-                    <div
-                      key={r.label}
-                      className={`flex items-center gap-1.5 ${
-                        r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3 h-3 shrink-0" />
-                      <span>{r.label}</span>
+
+              {passwordResetMode === 'admin' ? (
+                <>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                    Enter your registered mobile and desired new password. Your request goes to the Admin Password Requests tab — your password updates only when Admin approves it.
+                  </p>
+                  <form onSubmit={handleForgotSubmit} className="space-y-3">
+                    <input
+                      type="tel"
+                      required
+                      maxLength={10}
+                      value={forgotMobile}
+                      onChange={(e) => setForgotMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                      placeholder="10-digit registered mobile"
+                      className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                    />
+                    <div className="relative">
+                      <input
+                        type={showForgotPass ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={forgotNewPass}
+                        onChange={(e) => setForgotNewPass(e.target.value)}
+                        placeholder="New strong password (min 8 chars)"
+                        className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowForgotPass((s) => !s)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        aria-label="Toggle new password"
+                      >
+                        {showForgotPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
-                  ))}
-                </div>
-                <div className="relative">
-                  <input
-                    type={showForgotConfirm ? 'text' : 'password'}
-                    required
-                    minLength={8}
-                    value={forgotConfirmPass}
-                    onChange={(e) => setForgotConfirmPass(e.target.value)}
-                    placeholder="Confirm new password"
-                    className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowForgotConfirm((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    aria-label="Toggle confirm password"
-                  >
-                    {showForgotConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {forgotErr && (
-                  <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">
-                    {forgotErr}
+                    <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 border border-[#DCE8DF] dark:border-slate-700 text-[11px] space-y-1">
+                      <p className="font-bold text-slate-800 dark:text-slate-200">Required Password Standards</p>
+                      {[
+                        { ok: forgotPassRules.len, label: 'Minimum 8 characters' },
+                        { ok: forgotPassRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                        { ok: forgotPassRules.lower, label: 'At least one lowercase letter (a-z)' },
+                        { ok: forgotPassRules.num, label: 'At least one number (0-9)' },
+                        { ok: forgotPassRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                      ].map((r) => (
+                        <div
+                          key={r.label}
+                          className={`flex items-center gap-1.5 ${
+                            r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3 shrink-0" />
+                          <span>{r.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showForgotConfirm ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={forgotConfirmPass}
+                        onChange={(e) => setForgotConfirmPass(e.target.value)}
+                        placeholder="Confirm new password"
+                        className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowForgotConfirm((s) => !s)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        aria-label="Toggle confirm password"
+                      >
+                        {showForgotConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {forgotErr && (
+                      <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">
+                        {forgotErr}
+                      </p>
+                    )}
+                    {forgotMsg && (
+                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl">
+                        {forgotMsg}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-semibold cursor-pointer"
+                    >
+                      Send Request to Admin
+                    </button>
+                  </form>
+                </>
+              ) : (
+                <div className="space-y-3.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Apna registered Gmail / Email verify karke turant naya password set karein. Admin approval ka wait nahi karna padega.
                   </p>
-                )}
-                {forgotMsg && (
-                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl">
-                    {forgotMsg}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-sm font-semibold cursor-pointer"
-                >
-                  Send Request to Admin
-                </button>
-              </form>
+
+                  {!isClientFirebaseConfigured && (
+                    <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                      Email verification abhi enable nahi hua hai. Kripya Library Admin se sampark karein (Admin panel se turant Admin Approval Mode on kiya ja sakta hai).
+                    </div>
+                  )}
+
+                  {emailVerifyStep === 'google_verified' ? (
+                    <form onSubmit={handleGoogleFinalReset} className="space-y-3">
+                      <div className="p-3 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-[#0B4F28] dark:text-emerald-200 flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span className="truncate font-semibold">Verified: {verifiedEmailAddr}</span>
+                      </div>
+
+                      {needsMobileDisambig && (
+                        <input
+                          type="tel"
+                          required
+                          maxLength={10}
+                          value={forgotMobile}
+                          onChange={(e) => setForgotMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          placeholder="10-digit registered mobile"
+                          className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                        />
+                      )}
+
+                      <div className="relative">
+                        <input
+                          type={showForgotPass ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          value={forgotNewPass}
+                          onChange={(e) => setForgotNewPass(e.target.value)}
+                          placeholder="New strong password (min 8 chars)"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowForgotPass((s) => !s)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          aria-label="Toggle new password"
+                        >
+                          {showForgotPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 border border-[#DCE8DF] dark:border-slate-700 text-[11px] space-y-1">
+                        <p className="font-bold text-slate-800 dark:text-slate-200">Required Password Standards</p>
+                        {[
+                          { ok: forgotPassRules.len, label: 'Minimum 8 characters' },
+                          { ok: forgotPassRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                          { ok: forgotPassRules.lower, label: 'At least one lowercase letter (a-z)' },
+                          { ok: forgotPassRules.num, label: 'At least one number (0-9)' },
+                          { ok: forgotPassRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                        ].map((r) => (
+                          <div
+                            key={r.label}
+                            className={`flex items-center gap-1.5 ${
+                              r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>{r.label}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="relative">
+                        <input
+                          type={showForgotConfirm ? 'text' : 'password'}
+                          required
+                          minLength={8}
+                          value={forgotConfirmPass}
+                          onChange={(e) => setForgotConfirmPass(e.target.value)}
+                          placeholder="Confirm new password"
+                          className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowForgotConfirm((s) => !s)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          aria-label="Toggle confirm password"
+                        >
+                          {showForgotConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+
+                      {forgotErr && (
+                        <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">
+                          {forgotErr}
+                        </p>
+                      )}
+                      {forgotMsg && (
+                        <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl">
+                          {forgotMsg}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={forgotLoading}
+                        className="w-full py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {forgotLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                        Update Password Now
+                      </button>
+                    </form>
+                  ) : emailVerifyStep === 'link_sent' ? (
+                    <div className="space-y-3">
+                      <div className="p-3.5 rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-[#0B4F28] dark:text-emerald-200 space-y-1">
+                        <p className="font-bold flex items-center gap-1.5">
+                          <Mail className="w-4 h-4 shrink-0" />
+                          Verification Link Sent!
+                        </p>
+                        <p>
+                          Email: <span className="font-semibold">{verifiedEmailAddr}</span>
+                        </p>
+                        <p className="text-[11px] opacity-90">
+                          Inbox ke saath <strong>Spam / Promotions</strong> folder bhi check karein. Link par click karne ke baad niche button dabayein.
+                        </p>
+                      </div>
+
+                      {needsMobileDisambig && (
+                        <input
+                          type="tel"
+                          maxLength={10}
+                          value={forgotMobile}
+                          onChange={(e) => setForgotMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                          placeholder="10-digit registered mobile"
+                          className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                        />
+                      )}
+
+                      {forgotErr && (
+                        <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">
+                          {forgotErr}
+                        </p>
+                      )}
+                      {forgotMsg && (
+                        <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl">
+                          {forgotMsg}
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={forgotLoading}
+                        onClick={handleCheckEmailVerified}
+                        className="w-full py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {forgotLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4" />
+                        )}
+                        I Have Verified — Update Password
+                      </button>
+
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          disabled={resendCooldown > 0 || forgotLoading}
+                          onClick={handleResendVerification}
+                          className="inline-flex items-center gap-1 font-semibold text-[#0B4F28] dark:text-emerald-400 disabled:text-slate-400 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Link'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmailVerifyStep('choose');
+                            setForgotErr('');
+                          }}
+                          className="font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                        >
+                          Change Email
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Option 1: Instant Google 1-Tap */}
+                      <button
+                        type="button"
+                        disabled={forgotLoading || !isClientFirebaseConfigured}
+                        onClick={handleGoogleVerify}
+                        className="w-full py-2.5 px-4 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-[#0B4F28] disabled:opacity-50 text-slate-800 dark:text-white text-sm font-bold flex items-center justify-center gap-2.5 cursor-pointer shadow-xs"
+                      >
+                        {forgotLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#0B4F28]" />
+                        ) : (
+                          <ShieldCheck className="w-4 h-4 text-[#0B4F28]" />
+                        )}
+                        Verify with Google (1-Tap — Fastest)
+                      </button>
+
+                      {emailVerifyStep === 'existing_user' && (
+                        <button
+                          type="button"
+                          disabled={forgotLoading || !isClientFirebaseConfigured}
+                          onClick={handleSendExistingResetLink}
+                          className="w-full py-2 px-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold cursor-pointer"
+                        >
+                          Send Firebase Reset Link to {forgotEmail || 'Email'}
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                        <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                        <span>OR VERIFY VIA EMAIL LINK</span>
+                        <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                      </div>
+
+                      <form onSubmit={handleSendEmailVerification} className="space-y-3">
+                        <input
+                          type="email"
+                          required
+                          value={forgotEmail}
+                          onChange={(e) => setForgotEmail(e.target.value)}
+                          placeholder="Registered Gmail / Email address"
+                          className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                        />
+                        {needsMobileDisambig && (
+                          <input
+                            type="tel"
+                            maxLength={10}
+                            value={forgotMobile}
+                            onChange={(e) => setForgotMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                            placeholder="10-digit registered mobile"
+                            className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                          />
+                        )}
+                        <div className="relative">
+                          <input
+                            type={showForgotPass ? 'text' : 'password'}
+                            required
+                            minLength={8}
+                            value={forgotNewPass}
+                            onChange={(e) => setForgotNewPass(e.target.value)}
+                            placeholder="New strong password (min 8 chars)"
+                            className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowForgotPass((s) => !s)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle new password"
+                          >
+                            {showForgotPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        <div className="p-3 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 border border-[#DCE8DF] dark:border-slate-700 text-[11px] space-y-1">
+                          <p className="font-bold text-slate-800 dark:text-slate-200">Required Password Standards</p>
+                          {[
+                            { ok: forgotPassRules.len, label: 'Minimum 8 characters' },
+                            { ok: forgotPassRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                            { ok: forgotPassRules.lower, label: 'At least one lowercase letter (a-z)' },
+                            { ok: forgotPassRules.num, label: 'At least one number (0-9)' },
+                            { ok: forgotPassRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                          ].map((r) => (
+                            <div
+                              key={r.label}
+                              className={`flex items-center gap-1.5 ${
+                                r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              <span>{r.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="relative">
+                          <input
+                            type={showForgotConfirm ? 'text' : 'password'}
+                            required
+                            minLength={8}
+                            value={forgotConfirmPass}
+                            onChange={(e) => setForgotConfirmPass(e.target.value)}
+                            placeholder="Confirm new password"
+                            className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowForgotConfirm((s) => !s)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle confirm password"
+                          >
+                            {showForgotConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+
+                        {forgotErr && (
+                          <p className="text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">
+                            {forgotErr}
+                          </p>
+                        )}
+                        {forgotMsg && (
+                          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2.5 rounded-xl">
+                            {forgotMsg}
+                          </p>
+                        )}
+
+                        <button
+                          type="submit"
+                          disabled={forgotLoading || !isClientFirebaseConfigured}
+                          className="w-full py-2.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {forgotLoading ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Mail className="w-4 h-4" />
+                          )}
+                          Send Verification Link
+                        </button>
+                      </form>
+                    </>
+                  )}
+                </div>
+              )}
             </motion.div>
           </motion.div>
         )}

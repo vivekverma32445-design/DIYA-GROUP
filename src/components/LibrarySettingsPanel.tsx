@@ -485,9 +485,9 @@ export const LibrarySettingsTab: React.FC<LibrarySettingsTabProps> = ({
         const nextGallery: PublicGalleryItem[] = [
           {
             id: `gal-${Date.now()}`,
-            title: galleryCaption.trim() || "Diya's Digital Library",
+            title: galleryCaption.trim() || "Diya's The Vision Digital Library",
             imageUrl: url,
-            caption: galleryCaption.trim() || "Diya's Digital Library",
+            caption: galleryCaption.trim() || "Diya's The Vision Digital Library",
             category: 'library',
             createdAt: new Date().toISOString(),
           },

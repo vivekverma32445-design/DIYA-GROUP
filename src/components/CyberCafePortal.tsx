@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Briefcase,
+  Camera,
   CheckCircle2,
   Clock,
+  CreditCard,
   FileCheck2,
   Globe,
   Loader2,
@@ -10,6 +13,7 @@ import {
   Moon,
   Phone,
   Printer,
+  Search,
   Send,
   Sun,
 } from 'lucide-react';
@@ -35,38 +39,93 @@ interface CyberCafePortalProps {
   onBack: () => void;
 }
 
+const DEFAULT_CAFE_WHATSAPP_GROUP_URL =
+  'https://chat.whatsapp.com/Jv1nv6YxgjuE5IiKPt02oS?s=cl&p=a&iam=2';
+
 const SERVICE_GROUPS = [
   {
-    title: 'Online Forms & Admit Cards',
-    icon: Globe,
-    accent: 'bg-blue-50 text-[#1D4ED8] dark:bg-blue-950/60 dark:text-blue-400',
+    id: 'biodata-resume',
+    title: 'Biodata, Resume & Typing',
+    subtitle: 'शादी बायोडाटा, जॉब रिज्यूमे व टाइपिंग',
+    icon: Briefcase,
+    accent: 'bg-violet-50 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
     items: [
-      'Govt Job Forms (SSC, Railway, UP Police, Agniveer)',
-      'Entrance Exams (NEET, JEE, CUET, Polytechnic)',
-      'School / College Admissions & Scholarship Forms',
-      'Instant Admit Card & Result Printouts',
+      'Marriage / Personal Biodata (Hindi & English Design)',
+      'Professional Job Resume & CV Making (PDF + Print)',
+      'Hindi / English Typing, Applications & Affidavits',
+      'Visiting Card, Poster, Pamphlet & Letterhead Design',
+      'School / College Project Front Page & Formatting',
     ],
   },
   {
+    id: 'passport-photo',
+    title: 'Passport Photos (A4 & A5)',
+    subtitle: 'पासपोर्ट साइज फोटो (A4 व A5 शीट)',
+    icon: Camera,
+    accent: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+    items: [
+      'Instant Passport Size Photo Print (Glossy / Matte)',
+      'Multiple Passport Photos on A4 Page (16 / 32 / 36+ Copy)',
+      'Multiple Passport Photos on A5 Page (8 / 12+ Copy)',
+      'Photo Editing, Background Change & Dress / Name-Date Add',
+      'Online Form Photo & Signature Resize (KB Compress)',
+      '4×6 Photo Print & Postcard / Stamp Size Photo',
+    ],
+  },
+  {
+    id: 'exam-forms',
+    title: 'Govt Exam & Form Filling',
+    subtitle: 'सरकारी नौकरी व परीक्षा फॉर्म',
+    icon: Globe,
+    accent: 'bg-blue-50 text-[#1D4ED8] dark:bg-blue-950/60 dark:text-blue-400',
+    items: [
+      'Govt Job Forms (SSC, Railway, UP Police, Agniveer, Bank, TET)',
+      'Entrance Exams (NEET, JEE, CUET, Polytechnic, B.Ed, CCC)',
+      'School / College Admission, Counselling & Exam Forms',
+      'UP Scholarship, Fee Receipt & Renewal Forms',
+      'Instant Admit Card, Answer Key & Result Printouts',
+    ],
+  },
+  {
+    id: 'citizen-edistrict',
     title: 'Citizen & E-District Services',
+    subtitle: 'आय, जाति, निवास, पैन व आधार सेवाएं',
     icon: FileCheck2,
     accent: 'bg-emerald-50 text-[#0B4F28] dark:bg-emerald-950/60 dark:text-emerald-400',
     items: [
       'New / Correction PAN Card & Passport Applications',
-      'Income, Caste & Domicile (Niwas) Certificates',
-      'Aadhaar PVC / Print & Voter ID Services',
-      'PM Kisan, Ration Card & Banking Form Assistance',
+      'Income (आय), Caste (जाति) & Domicile (निवास) Certificates',
+      'Aadhaar PVC Card / Print, Update Slot & Voter ID Services',
+      'Birth / Death Certificate, Parivar Register & Khatauni (खतौनी)',
+      'PM Kisan, Ayushman Card, Ration Card & Driving Licence',
     ],
   },
   {
-    title: 'Printing & Documentation',
+    id: 'printing-docs',
+    title: 'Printing, Xerox & Binding',
+    subtitle: 'प्रिंटिंग, स्कैनिंग, लेमिनेशन व बाइंडिंग',
     icon: Printer,
     accent: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400',
     items: [
-      'High-Speed Color & B/W Laser Printing',
-      'Photocopy, Document Scanning & PDF Merge',
-      'ID Card & Document Lamination',
-      'Project Report & Notes Spiral Binding',
+      'High-Speed Color & B/W Laser Printing (A4, A5, Legal)',
+      'Photocopy (Xerox), Bulk Notes & PDF Printouts',
+      'Document Scanning, PDF Convert, Merge & Email Send',
+      'ID Card, Marksheet & Certificate Lamination',
+      'Project Report, Thesis & Notes Spiral Binding',
+    ],
+  },
+  {
+    id: 'banking-tickets',
+    title: 'Banking, Bills & Tickets',
+    subtitle: 'मनी ट्रांसफर, टिकट व ऑनलाइन भुगतान',
+    icon: CreditCard,
+    accent: 'bg-cyan-50 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300',
+    items: [
+      'Money Transfer, Cash Deposit / Withdrawal (AEPS)',
+      'Electricity Bill, Gas Bill, Mobile / DTH & Fastag Recharge',
+      'Train Ticket (IRCTC), Flight Ticket & Bus Ticket Booking',
+      'Online Exam Fee, Challan & Insurance Premium Payment',
+      'New Email ID, Digilocker, ABHA Health Card & E-Shram',
     ],
   },
 ];
@@ -78,6 +137,8 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
   onToggleTheme,
   onBack,
 }) => {
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [activeGroup, setActiveGroup] = useState<string>('all');
   const [inqName, setInqName] = useState('');
   const [inqMobile, setInqMobile] = useState('');
   const [inqCategory, setInqCategory] = useState('Online Govt / Exam Form');
@@ -87,6 +148,24 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
   const [inqSuccess, setInqSuccess] = useState<CyberCafeInquiry | null>(null);
 
   const cafePhone = cafeSettings.cafeContactMobile?.trim() || '8090483563';
+  const whatsappGroupUrl =
+    cafeSettings.cyberCafeWhatsappGroupLink === undefined ||
+    cafeSettings.cyberCafeWhatsappGroupLink.trim() === ''
+      ? DEFAULT_CAFE_WHATSAPP_GROUP_URL
+      : cafeSettings.cyberCafeWhatsappGroupLink.trim();
+
+  const normalizedQuery = serviceSearch.trim().toLowerCase();
+  const visibleServiceGroups = SERVICE_GROUPS.filter((g) => {
+    if (activeGroup !== 'all' && g.id !== activeGroup) return false;
+    if (!normalizedQuery) return true;
+    if (g.title.toLowerCase().includes(normalizedQuery)) return true;
+    if (g.subtitle.toLowerCase().includes(normalizedQuery)) return true;
+    return g.items.some((item) => item.toLowerCase().includes(normalizedQuery));
+  }).map((g) => {
+    if (!normalizedQuery) return g;
+    const matched = g.items.filter((item) => item.toLowerCase().includes(normalizedQuery));
+    return matched.length > 0 ? { ...g, items: matched } : g;
+  });
 
   const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,40 +303,105 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
           <WhatsappGroupJoinCard
             title="Join Cyber Cafe WhatsApp Group"
             subtitle="Get instant job alerts, admit card updates, scholarship dates & online form notifications."
-            url={cafeSettings.cyberCafeWhatsappGroupLink}
+            url={whatsappGroupUrl}
             accent="blue"
           />
         </div>
 
-        {/* Services Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {SERVICE_GROUPS.map((grp) => {
-            const Icon = grp.icon;
-            return (
-              <div
-                key={grp.title}
-                className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs"
-              >
-                <div className="flex items-center gap-3 mb-4">
-                  <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${grp.accent}`}>
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                    {grp.title}
-                  </h2>
-                </div>
-                <ul className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                  {grp.items.map((it) => (
-                    <li key={it} className="flex items-start gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>{it}</span>
-                    </li>
-                  ))}
-                </ul>
+        {/* Complete Cyber Cafe Services & Facilities Directory */}
+        <section className="space-y-4">
+          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+                  Cyber Cafe Facilities &amp; All Services
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  बायोडाटा, रिज्यूमे, पासपोर्ट साइज फोटो (A4 / A5 शीट), सरकारी फॉर्म एवं सभी ऑनलाइन सेवाएं
+                </p>
               </div>
-            );
-          })}
-        </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={serviceSearch}
+                  onChange={(e) => setServiceSearch(e.target.value)}
+                  placeholder="Search biodata, passport photo, PAN..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
+                />
+              </div>
+            </div>
+
+            {/* Category Filter Chips */}
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setActiveGroup('all')}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                  activeGroup === 'all'
+                    ? 'bg-[#0F2C5C] text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                All Services ({SERVICE_GROUPS.reduce((acc, g) => acc + g.items.length, 0)})
+              </button>
+              {SERVICE_GROUPS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setActiveGroup(g.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                    activeGroup === g.id
+                      ? 'bg-[#0F2C5C] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {g.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {visibleServiceGroups.length === 0 ? (
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-8 text-center text-xs font-semibold text-slate-500">
+              No matching service found for &quot;{serviceSearch}&quot;. Try contacting us on WhatsApp — we likely do it!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {visibleServiceGroups.map((grp) => {
+                const Icon = grp.icon;
+                return (
+                  <div
+                    key={grp.id}
+                    className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 sm:p-6 shadow-xs flex flex-col"
+                  >
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${grp.accent}`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white leading-tight">
+                          {grp.title}
+                        </h3>
+                        <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {grp.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <ul className="space-y-2.5 text-xs sm:text-[13px] text-slate-600 dark:text-slate-300">
+                      {grp.items.map((it) => (
+                        <li key={it} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0 mt-0.5" />
+                          <span>{it}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
         {/* Online Service Request / Inquiry Form */}
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 sm:p-8 shadow-xs">
@@ -306,19 +450,22 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
                 value={inqCategory}
                 onChange={(val) => setInqCategory(val)}
                 options={[
+                  { value: 'Biodata / Resume / Typing', label: 'Biodata / Resume / Typing' },
+                  { value: 'Passport Photo (A4 / A5 Print)', label: 'Passport Photo (A4 / A5 Print)' },
                   { value: 'Online Govt / Exam Form', label: 'Online Govt / Exam Form' },
                   {
                     value: 'PAN / Passport / E-District Certificate',
                     label: 'PAN / Passport / E-District Certificate',
                   },
                   {
-                    value: 'Color / B&W Printing & Binding',
-                    label: 'Color / B&W Printing & Binding',
+                    value: 'Color / B&W Printing, Xerox & Binding',
+                    label: 'Color / B&W Printing, Xerox & Binding',
                   },
                   {
-                    value: 'Scholarship / College Admission',
-                    label: 'Scholarship / College Admission',
+                    value: 'Money Transfer / Ticket / Bill Payment',
+                    label: 'Money Transfer / Ticket / Bill Payment',
                   },
+                  { value: 'Scholarship / College Admission', label: 'Scholarship / College Admission' },
                   { value: 'Other Digital Service', label: 'Other Digital Service' },
                 ]}
               />
