@@ -72,11 +72,18 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
     return !s || s === '—' || s === '-' || s.toUpperCase() === 'N/A' ? '' : s;
   };
 
+  const lockedEmail = existingUser?.email ? cleanInitialField(existingUser.email) : '';
+  const lockedMobile = existingUser?.mobile
+    ? String(existingUser.mobile).replace(/\D/g, '').slice(-10)
+    : '';
+  const isEmailLocked = Boolean(lockedEmail);
+  const isMobileLocked = Boolean(lockedMobile);
+
   const [fullName, setFullName] = useState(cleanInitialField(draft?.fullName ?? existingUser?.fullName));
   const [fatherName, setFatherName] = useState(cleanInitialField(draft?.fatherName ?? existingUser?.fatherName));
   const [gender, setGender] = useState<Gender>(draft?.gender ?? existingUser?.gender ?? 'Male');
-  const [email, setEmail] = useState(cleanInitialField(draft?.email ?? existingUser?.email));
-  const [mobile, setMobile] = useState(draft?.mobile ?? existingUser?.mobile ?? '');
+  const [email, setEmail] = useState(lockedEmail || cleanInitialField(draft?.email));
+  const [mobile, setMobile] = useState(lockedMobile || (draft?.mobile ?? ''));
   const [address, setAddress] = useState(cleanInitialField(draft?.address ?? existingUser?.address));
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -152,6 +159,15 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
       setSelectedSeat(null);
     }
   }, [gender, shiftId]);
+
+  useEffect(() => {
+    if (lockedEmail && email !== lockedEmail) {
+      setEmail(lockedEmail);
+    }
+    if (lockedMobile && mobile !== lockedMobile) {
+      setMobile(lockedMobile);
+    }
+  }, [lockedEmail, lockedMobile, email, mobile]);
 
   useEffect(() => {
     if (submittedResult) return;
@@ -324,8 +340,8 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
       failValidation('Please select Male or Female gender.');
       return;
     }
-    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      failValidation('Please enter a valid Email / Gmail address (or leave it blank).');
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      failValidation('Please enter a valid Email / Gmail address.');
       return;
     }
     if (!/^\d{10}$/.test(cleanMobile)) {
@@ -336,12 +352,24 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
       failValidation('Please create a strong password meeting all Required Password Standards.');
       return;
     }
-    if (existingUser && password.trim().length > 0 && !passRules.valid) {
-      failValidation('New portal password must meet all Required Password Standards.');
+    if (cleanAddress.length < 5) {
+      failValidation('Please enter your complete Residential Address.');
       return;
     }
-    if (aadhaarDigits && aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
-      failValidation('If entered, Aadhaar number must be 12 digits (or 16-digit VID).');
+    if (!aadhaarFrontUrl) {
+      failValidation('Please upload the Front Side photo of your Aadhaar Card.');
+      return;
+    }
+    if (!aadhaarBackUrl) {
+      failValidation('Please upload the Back Side photo of your Aadhaar Card.');
+      return;
+    }
+    if (aadhaarDigits.length !== 12 && aadhaarDigits.length !== 16) {
+      failValidation('Please enter a valid 12-digit Aadhaar number (or 16-digit VID).');
+      return;
+    }
+    if (!photoUrl) {
+      failValidation('Please upload your Student Live / Profile Photo.');
       return;
     }
     if (!selectedSeat) {
@@ -375,7 +403,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
           email: email.trim(),
           mobile: cleanMobile,
           address: address.trim(),
-          password: password || undefined,
+          password: existingUser ? undefined : password,
           aadhaarUrl: aadhaarFrontUrl,
           aadhaarFrontUrl,
           aadhaarBackUrl,
@@ -500,7 +528,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] py-6 px-4 sm:px-6">
+    <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] py-6 pb-24 px-4 sm:px-6">
       <div className="max-w-4xl mx-auto animate-view-enter">
         <button
           type="button"
@@ -590,14 +618,16 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Email / Gmail (Optional)
+                  Email / Gmail *
                 </label>
                 <input
                   type="email"
+                  required
                   value={email}
+                  disabled={isEmailLocked}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="student@gmail.com"
-                  className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                  className="w-full px-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28] disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -613,60 +643,64 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                     required
                     maxLength={10}
                     value={mobile}
-                    disabled={Boolean(existingUser)}
+                    disabled={isMobileLocked}
                     onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
                     placeholder="10-digit mobile number"
-                    className="w-full pl-18 pr-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28] disabled:opacity-60"
+                    className="w-full pl-18 pr-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28] disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  {existingUser ? 'New Portal Password (Optional)' : 'Create Portal Password *'}
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required={!existingUser}
-                    minLength={!existingUser || password.length > 0 ? 8 : undefined}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={existingUser ? 'Leave blank to keep current' : 'Create strong password (min 8 chars)'}
-                    className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    aria-label="Toggle password visibility"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+              {!existingUser && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    Create Portal Password *
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Create strong password (min 8 chars)"
+                      className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Residential Address (Optional)
+                  Residential Address *
                 </label>
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
+                    required
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                     placeholder="Village / Mohalla, Post, District, Pin Code"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                    className={`w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28] ${
+                      validationAttempted && address.trim().length < 5
+                        ? 'border-red-400'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
                   />
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  This address will also be printed on your official library fee receipt.
-                </p>
               </div>
 
-              {(!existingUser || password.length > 0) && (
+              {!existingUser && (
                 <div className="sm:col-span-2 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/40 border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1.5">
                   <p className="font-bold text-slate-800 dark:text-slate-200 mb-1">
                     Required Password Standards
@@ -697,9 +731,15 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               {/* Both Sides Aadhaar Card Upload */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Aadhaar Front Side */}
-                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !aadhaarFrontUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Card — Front Side (Optional)
+                    Aadhaar Card — Front Side *
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Upload clear front photo showing your name &amp; photo
@@ -739,9 +779,15 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 </div>
 
                 {/* Aadhaar Back Side */}
-                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !aadhaarBackUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Card — Back Side (Optional)
+                    Aadhaar Card — Back Side *
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Upload clear back photo showing address &amp; QR
@@ -784,15 +830,19 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               {/* Aadhaar Number + Student Profile Photo */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                 {/* Aadhaar Number Input */}
-                <div className="rounded-2xl border border-slate-200 dark:border-slate-700 p-4 bg-[#F7FAF8] dark:bg-slate-800/40">
-                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Aadhaar Number (Optional)
+                <div
+                  className={`rounded-2xl border p-4 bg-[#F7FAF8] dark:bg-slate-800/40 ${
+                    validationAttempted && aadhaarNumber.replace(/\D/g, '').length !== 12 && aadhaarNumber.replace(/\D/g, '').length !== 16
+                      ? 'border-red-400'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-2.5">
+                    Aadhaar Number *
                   </label>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2.5">
-                    Auto-formatted every 4 digits (e.g. 3456 5777 5667)
-                  </p>
                   <input
                     type="text"
+                    required
                     inputMode="numeric"
                     maxLength={19}
                     value={aadhaarNumber}
@@ -800,15 +850,18 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                     placeholder="3456 5777 5667"
                     className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono-num font-bold tracking-wider text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
                   />
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
-                    Only the last 4 digits (e.g. <span className="font-mono-num font-semibold">xxxxxxxx5667</span>) are printed on your Fee Receipt.
-                  </p>
                 </div>
 
                 {/* Student Photo Upload */}
-                <div className="rounded-2xl border border-dashed p-4 transition-colors border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40">
+                <div
+                  className={`rounded-2xl border border-dashed p-4 transition-colors ${
+                    validationAttempted && !photoUrl
+                      ? 'border-red-400 bg-red-50/60 dark:bg-red-950/20'
+                      : 'border-slate-300 dark:border-slate-700 bg-[#F7FAF8] dark:bg-slate-800/40'
+                  }`}
+                >
                   <p className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
-                    Student Live / Profile Photo (Optional)
+                    Student Live / Profile Photo *
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
                     Take a selfie or upload recent passport-size photo
@@ -974,6 +1027,7 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                 onSelectSeat={(seat) => setSelectedSeat(seat.seatNumber)}
                 restrictToGender={gender}
                 registrationMode
+                hideStats
                 settings={settings}
               />
             )}
@@ -1167,9 +1221,9 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                       <button
                         type="button"
                         onClick={() => void handlePasteUtr()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 cursor-pointer whitespace-nowrap shrink-0"
                       >
-                        <ClipboardPaste className="w-3 h-3" />
+                        <ClipboardPaste className="w-3 h-3 shrink-0" />
                         Paste UTR
                       </button>
                     </div>
@@ -1182,9 +1236,6 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
                       placeholder="Paste or type 12-digit UTR (e.g., 634218904512)"
                       className="w-full px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
                     />
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Admin will verify this UTR and screenshot in the Verifications tab before activating your seat.
-                    </p>
                   </div>
                 </div>
                 </motion.div>

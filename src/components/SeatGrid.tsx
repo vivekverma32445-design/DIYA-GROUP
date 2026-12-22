@@ -19,6 +19,7 @@ interface SeatGridProps {
   registrationMode?: boolean;
   isAdmin?: boolean;
   settings?: LibrarySettings;
+  hideStats?: boolean;
 }
 
 export const SeatGrid: React.FC<SeatGridProps> = ({
@@ -29,6 +30,7 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   registrationMode = false,
   isAdmin = false,
   settings,
+  hideStats = false,
 }) => {
   const [sectionFilter, setSectionFilter] = useState<'ALL' | 'GIRLS' | 'ADMIN' | 'BOYS'>(
     restrictToGender === 'Male' ? 'BOYS' : restrictToGender === 'Female' ? 'GIRLS' : 'ALL'
@@ -202,38 +204,40 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
   return (
     <div className="space-y-4">
       {/* Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5">
-        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 text-center">
-          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total</p>
-          <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white mt-0.5">
-            {counts.total}
-          </p>
+      {!hideStats && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 sm:gap-2.5">
+          <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 text-center">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Total</p>
+            <p className="font-mono-num text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+              {counts.total}
+            </p>
+          </div>
+          <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-3 text-center">
+            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Available</p>
+            <p className="font-mono-num text-lg font-bold text-emerald-800 dark:text-emerald-300 mt-0.5">
+              {counts.open}
+            </p>
+          </div>
+          <div className="rounded-xl bg-red-50/70 dark:bg-red-950/30 border border-red-200 dark:border-red-900 p-3 text-center">
+            <p className="text-[11px] font-medium text-red-700 dark:text-red-400">Booked</p>
+            <p className="font-mono-num text-lg font-bold text-red-700 dark:text-red-300 mt-0.5">
+              {counts.booked}
+            </p>
+          </div>
+          <div className="rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 p-3 text-center">
+            <p className="text-[11px] font-medium text-purple-700 dark:text-purple-300">Reserved</p>
+            <p className="font-mono-num text-lg font-bold text-purple-800 dark:text-purple-200 mt-0.5">
+              {counts.reserved}
+            </p>
+          </div>
+          <div className="col-span-2 sm:col-span-1 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
+            <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Locked</p>
+            <p className="font-mono-num text-lg font-bold text-slate-700 dark:text-slate-200 mt-0.5">
+              {counts.locked}
+            </p>
+          </div>
         </div>
-        <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-3 text-center">
-          <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">Available</p>
-          <p className="font-mono-num text-lg font-bold text-emerald-800 dark:text-emerald-300 mt-0.5">
-            {counts.open}
-          </p>
-        </div>
-        <div className="rounded-xl bg-red-50/70 dark:bg-red-950/30 border border-red-200 dark:border-red-900 p-3 text-center">
-          <p className="text-[11px] font-medium text-red-700 dark:text-red-400">Booked</p>
-          <p className="font-mono-num text-lg font-bold text-red-700 dark:text-red-300 mt-0.5">
-            {counts.booked}
-          </p>
-        </div>
-        <div className="rounded-xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 p-3 text-center">
-          <p className="text-[11px] font-medium text-purple-700 dark:text-purple-300">Reserved</p>
-          <p className="font-mono-num text-lg font-bold text-purple-800 dark:text-purple-200 mt-0.5">
-            {counts.reserved}
-          </p>
-        </div>
-        <div className="col-span-2 sm:col-span-1 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-center">
-          <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Locked</p>
-          <p className="font-mono-num text-lg font-bold text-slate-700 dark:text-slate-200 mt-0.5">
-            {counts.locked}
-          </p>
-        </div>
-      </div>
+      )}
 
       {/* Search & Section Filter Bar */}
       <div className="flex flex-col sm:flex-row gap-2.5">

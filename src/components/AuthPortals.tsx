@@ -618,18 +618,18 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Mobile Number or Student Login ID
+                    Mobile Number or Registered Email
                   </label>
                   <div className="relative flex items-center">
                     <User className="w-4 h-4 text-slate-400 absolute left-3.5" />
                     <input
                       type="text"
                       required
-                      maxLength={32}
+                      maxLength={120}
                       value={mobile}
                       onChange={(e) => setMobile(e.target.value.trimStart())}
-                      placeholder="10-digit mobile or Student ID (e.g. VDL-2026-1001)"
-                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                      placeholder="10-digit mobile or yourname@gmail.com"
+                      className="w-full pl-10 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
                     />
                   </div>
                 </div>

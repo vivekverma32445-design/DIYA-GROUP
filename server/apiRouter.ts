@@ -1635,22 +1635,22 @@ export async function handleApiRequest(
       adminPanel?: AdminPanelScope;
     }>(req);
     const rawIdentifier = String(body.mobile || '').trim();
+    const lowerEmail = rawIdentifier.toLowerCase();
     const mobile = sanitizeMobile(rawIdentifier);
-    const upperIdentifier = rawIdentifier.toUpperCase();
     const password = String(body.password || '');
     const expectedRole = body.role;
     const expectedAdminPanel = body.adminPanel;
 
-    const isStudentIdLogin =
-      expectedRole !== 'admin' && /^[A-Z0-9_-]{4,24}$/.test(upperIdentifier) && !/^\d{10}$/.test(mobile);
+    const isEmailLogin =
+      expectedRole !== 'admin' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lowerEmail);
 
-    if (!isStudentIdLogin && !/^\d{10}$/.test(mobile)) {
+    if (!isEmailLogin && !/^\d{10}$/.test(mobile)) {
       return jsonResponse(
         {
           error:
             expectedRole === 'admin'
               ? 'Enter a valid 10-digit mobile number.'
-              : 'Enter a valid 10-digit mobile number or Student Login ID (e.g. VDL-2026-1001).',
+              : 'Enter a valid 10-digit mobile number or registered email address.',
         },
         400
       );
@@ -1765,20 +1765,13 @@ export async function handleApiRequest(
       const user = db.users.find((u) => {
         if (u.deletedAt) return false;
         if (expectedRole && u.role !== expectedRole) return false;
-        if (isStudentIdLogin) {
-          return (
-            u.id.toUpperCase() === upperIdentifier ||
-            (u.studentLoginId && u.studentLoginId.toUpperCase() === upperIdentifier)
-          );
+        if (isEmailLogin) {
+          return String(u.email || '').trim().toLowerCase() === lowerEmail;
         }
-        return (
-          u.mobile === mobile ||
-          u.id.toUpperCase() === upperIdentifier ||
-          (u.studentLoginId && u.studentLoginId.toUpperCase() === upperIdentifier)
-        );
+        return u.mobile === mobile;
       });
       if (!user || !(await verifyPassword(password, user.passwordHash))) {
-        return { error: 'Invalid mobile number / Student ID or password.', status: 401 as const };
+        return { error: 'Invalid mobile number / email or password.', status: 401 as const };
       }
       if (needsPasswordRehash(user.passwordHash)) {
         user.passwordHash = await hashPassword(password);
@@ -2235,26 +2228,30 @@ export async function handleApiRequest(
       if (gender !== 'Male' && gender !== 'Female') {
         return jsonResponse({ error: 'Please select Male or Female gender.' }, 400);
       }
-      if (email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-        return jsonResponse({ error: 'Enter a valid Email / Gmail address (or leave blank).' }, 400);
+      const cleanReqEmail = String(email || '').trim().toLowerCase();
+      if (!cleanReqEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanReqEmail)) {
+        return jsonResponse({ error: 'Please enter a valid Email / Gmail address.' }, 400);
       }
       if (!/^\d{10}$/.test(mobile)) {
         return jsonResponse({ error: 'Mobile number must be exactly 10 digits.' }, 400);
       }
-      if (resolvedFrontUrl && !isValidUploadOrUrl(resolvedFrontUrl)) {
-        return jsonResponse({ error: 'Invalid Aadhaar Front photo upload.' }, 400);
+      if (cleanAddress.length < 5) {
+        return jsonResponse({ error: 'Please enter your complete Residential Address.' }, 400);
       }
-      if (resolvedBackUrl && !isValidUploadOrUrl(resolvedBackUrl)) {
-        return jsonResponse({ error: 'Invalid Aadhaar Back photo upload.' }, 400);
+      if (!resolvedFrontUrl || !isValidUploadOrUrl(resolvedFrontUrl)) {
+        return jsonResponse({ error: 'Please upload the Front Side photo of your Aadhaar Card.' }, 400);
       }
-      if (aadhaarDigits && !/^\d{12}$|^\d{16}$/.test(aadhaarDigits)) {
+      if (!resolvedBackUrl || !isValidUploadOrUrl(resolvedBackUrl)) {
+        return jsonResponse({ error: 'Please upload the Back Side photo of your Aadhaar Card.' }, 400);
+      }
+      if (!/^\d{12}$|^\d{16}$/.test(aadhaarDigits)) {
         return jsonResponse(
-          { error: 'Aadhaar number must be 12 (or 16 VID) digits if provided.' },
+          { error: 'Please enter a valid 12-digit Aadhaar number (or 16-digit VID).' },
           400
         );
       }
-      if (photoUrl && !isValidUploadOrUrl(photoUrl)) {
-        return jsonResponse({ error: 'Invalid Student profile photo upload.' }, 400);
+      if (!photoUrl || !isValidUploadOrUrl(photoUrl)) {
+        return jsonResponse({ error: 'Please upload your Student Live / Profile Photo.' }, 400);
       }
 
       const shift = currentDb.shifts.find((s) => s.id === shiftId && s.enabled !== false);
@@ -2321,15 +2318,18 @@ export async function handleApiRequest(
           ? db.sessions.find((s) => s.token === authToken)
           : undefined;
 
-        let existingUser = db.users.find((u) => u.mobile === mobile && u.role === 'student');
-        if (!existingUser && existingSession) {
-          existingUser = db.users.find(
-            (u) => u.id === existingSession.userId && u.role === 'student'
-          );
+        let existingUser = existingSession
+          ? db.users.find((u) => u.id === existingSession.userId && u.role === 'student')
+          : undefined;
+        if (!existingUser) {
+          existingUser = db.users.find((u) => u.mobile === mobile && u.role === 'student');
         }
 
+        const effectiveMobile = existingUser?.mobile || mobile;
+        const effectiveEmail = (existingUser?.email || cleanReqEmail).trim().toLowerCase();
+
         const conflictMobile = db.users.find(
-          (u) => u.mobile === mobile && u.id !== existingUser?.id
+          (u) => u.mobile === effectiveMobile && u.id !== existingUser?.id
         );
         if (conflictMobile) {
           return {
@@ -2362,7 +2362,7 @@ export async function handleApiRequest(
         }
 
         const pendingDup = db.registrationRequests.find(
-          (r) => r.mobile === mobile && r.status === 'PENDING'
+          (r) => r.mobile === effectiveMobile && r.status === 'PENDING'
         );
         if (pendingDup) {
           return {
@@ -2372,14 +2372,13 @@ export async function handleApiRequest(
         }
 
         let student: StoredUser;
-        const cleanEmail = (email || '').trim();
         if (existingUser) {
           existingUser.fullName = fullName.trim();
           existingUser.fatherName = fatherName.trim();
           existingUser.gender = gender;
-          if (cleanEmail) existingUser.email = cleanEmail;
-          existingUser.mobile = mobile;
-          if (cleanAddress) existingUser.address = cleanAddress;
+          existingUser.email = effectiveEmail;
+          existingUser.mobile = effectiveMobile;
+          existingUser.address = cleanAddress;
           if (photoUrl) existingUser.photoUrl = photoUrl;
           if (resolvedFrontUrl) {
             existingUser.aadhaarUrl = resolvedFrontUrl;
@@ -2406,9 +2405,9 @@ export async function handleApiRequest(
             fullName: fullName.trim(),
             fatherName: fatherName.trim(),
             gender,
-            email: cleanEmail,
-            mobile,
-            address: cleanAddress || undefined,
+            email: effectiveEmail,
+            mobile: effectiveMobile,
+            address: cleanAddress,
             passwordHash: passwordHashIfValid!,
             photoUrl: photoUrl || null,
             aadhaarUrl: resolvedFrontUrl || null,
@@ -2673,15 +2672,17 @@ export async function handleApiRequest(
     return jsonResponse({ user: updated });
   }
 
-  // Student: Request Password Change
+  // Student: Request Password Change (Admin Approval Backup) OR Instant Email-Verified Reset/Change
   if (method === 'POST' && pathname === '/api/student/password-change') {
     const authRes = await authenticateRequest(req, backend);
     if (authRes.errorResponse) return authRes.errorResponse;
     const user = authRes.auth!.user;
-    const body = await readJsonBody<{ currentPassword?: string; newPassword?: string }>(req);
-    if (!body.currentPassword || !(await verifyPassword(body.currentPassword, user.passwordHash))) {
-      return jsonResponse({ error: 'Current password is incorrect.' }, 400);
-    }
+    const body = await readJsonBody<{
+      currentPassword?: string;
+      newPassword?: string;
+      firebaseIdToken?: string;
+    }>(req);
+
     if (!body.newPassword || !isStrongPassword(body.newPassword)) {
       return jsonResponse(
         {
@@ -2690,6 +2691,76 @@ export async function handleApiRequest(
         },
         400
       );
+    }
+
+    const firebaseIdToken = String(body.firebaseIdToken || '').trim();
+    if (firebaseIdToken) {
+      const currentDb = await backend.getState();
+      if (currentDb.settings.passwordResetMode === 'admin') {
+        return jsonResponse(
+          {
+            error:
+              'Email verification mode is currently paused by Admin. Please submit an Admin Approval request instead.',
+          },
+          403
+        );
+      }
+      const projectId = extractFirebaseProjectIdFromEnv(backend.projectId, env);
+      if (!projectId) {
+        return jsonResponse(
+          { error: 'Firebase project is not configured on the server yet.' },
+          503
+        );
+      }
+      try {
+        const verified = await verifyFirebaseIdToken(firebaseIdToken, projectId);
+        const registeredEmail = String(user.email || '').trim().toLowerCase();
+        if (!registeredEmail || verified.email !== registeredEmail) {
+          return jsonResponse(
+            {
+              error: `Verified email (${verified.email}) does not match your registered email (${registeredEmail || 'none'}).`,
+            },
+            400
+          );
+        }
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Email verification failed.' },
+          401
+        );
+      }
+
+      const newPasswordHash = await hashPassword(body.newPassword);
+      await backend.mutate((db) => {
+        const target = db.users.find((u) => u.id === user.id);
+        if (!target) return;
+        target.passwordHash = newPasswordHash;
+        target.emailVerified = true;
+        const nowIso = new Date().toISOString();
+        const logEntry: StoredPasswordRequest = {
+          id: `PWD-EMAIL-${Date.now()}`,
+          studentId: target.id,
+          studentName: target.fullName,
+          mobile: target.mobile,
+          type: 'CHANGE',
+          newPasswordHash,
+          status: 'APPROVED',
+          verifiedVia: 'FIREBASE_EMAIL',
+          createdAt: nowIso,
+          reviewedAt: nowIso,
+        };
+        db.passwordRequests.unshift(logEntry);
+      });
+      backend.onBroadcast?.('password_request');
+      return jsonResponse({
+        ok: true,
+        instant: true,
+        message: 'Password updated successfully via email verification!',
+      });
+    }
+
+    if (!body.currentPassword || !(await verifyPassword(body.currentPassword, user.passwordHash))) {
+      return jsonResponse({ error: 'Current password is incorrect.' }, 400);
     }
     const newPasswordHash = await hashPassword(body.newPassword);
     const out = await backend.mutate((db) => {

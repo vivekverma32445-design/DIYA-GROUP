@@ -25,6 +25,7 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Mail,
   Megaphone,
   MessageSquareWarning,
   Moon,
@@ -32,12 +33,23 @@ import {
   Receipt,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Sun,
   User as UserIcon,
   Wifi,
   X,
   ZoomIn,
 } from 'lucide-react';
+import {
+  checkEmailVerifiedAndGetToken,
+  formatFirebaseAuthError,
+  isClientFirebaseConfigured,
+  resendCurrentUserVerificationEmail,
+  sendFirebasePasswordResetEmailForExisting,
+  signOutFirebaseQuietly,
+  startEmailLinkVerificationForReset,
+  verifyGoogleEmailForReset,
+} from '../lib/firebase';
 import {
   apiRequest,
   compressAndUploadImage,
@@ -202,6 +214,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [showNewPass, setShowNewPass] = useState(false);
   const [showConfPass, setShowConfPass] = useState(false);
   const [passMsg, setPassMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [passVerifyStep, setPassVerifyStep] = useState<'choose' | 'link_sent' | 'existing_user' | 'google_verified'>('choose');
+  const [passVerifiedToken, setPassVerifiedToken] = useState('');
+  const [passLoading, setPassLoading] = useState(false);
+  const [passCooldown, setPassCooldown] = useState(0);
+  const passwordResetMode = settings.passwordResetMode || 'email';
+
+  useEffect(() => {
+    if (passCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setPassCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [passCooldown]);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -451,6 +476,171 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       await loadDashboard();
     } catch (err) {
       setPassMsg({ type: 'err', text: err instanceof Error ? err.message : 'Request failed.' });
+    }
+  };
+
+  const completeProfileEmailPasswordChange = async (token: string, desiredPass: string) => {
+    const res = await apiRequest<{ message: string }>('/api/student/password-change', {
+      method: 'POST',
+      body: JSON.stringify({ firebaseIdToken: token, newPassword: desiredPass }),
+    });
+    setCurPass('');
+    setNewPass('');
+    setConfPass('');
+    setPassVerifiedToken('');
+    setPassVerifyStep('choose');
+    setPassMsg({ type: 'ok', text: res.message });
+    void signOutFirebaseQuietly();
+    await loadDashboard();
+  };
+
+  const handleProfileGoogleVerify = async () => {
+    setPassMsg(null);
+    setPassLoading(true);
+    try {
+      const { idToken, email } = await verifyGoogleEmailForReset();
+      const registeredEmail = String(user.email || '').trim().toLowerCase();
+      if (!registeredEmail || email !== registeredEmail) {
+        void signOutFirebaseQuietly();
+        setPassMsg({
+          type: 'err',
+          text: `Please verify with your registered email (${registeredEmail || 'none'}). You selected ${email}.`,
+        });
+        return;
+      }
+      setPassVerifiedToken(idToken);
+      setPassVerifyStep('google_verified');
+      setPassMsg({
+        type: 'ok',
+        text: `Google email verified (${email}). Now enter your new password below.`,
+      });
+    } catch (err) {
+      setPassMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
+  const handleProfileGoogleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassMsg(null);
+    if (!passVerifiedToken) {
+      setPassMsg({ type: 'err', text: 'Please verify your registered email first.' });
+      return;
+    }
+    if (!allPassRulesOk) {
+      setPassMsg({
+        type: 'err',
+        text: 'Ensure new password satisfies all rules and matches confirmation.',
+      });
+      return;
+    }
+    setPassLoading(true);
+    try {
+      await completeProfileEmailPasswordChange(passVerifiedToken, newPass);
+    } catch (err) {
+      setPassMsg({ type: 'err', text: err instanceof Error ? err.message : 'Update failed.' });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
+  const handleProfileSendEmailLink = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassMsg(null);
+    const registeredEmail = String(user.email || '').trim().toLowerCase();
+    if (!registeredEmail) {
+      setPassMsg({ type: 'err', text: 'No email address is registered on your account.' });
+      return;
+    }
+    if (!allPassRulesOk) {
+      setPassMsg({
+        type: 'err',
+        text: 'Ensure new password satisfies all rules and matches confirmation.',
+      });
+      return;
+    }
+    setPassLoading(true);
+    try {
+      const out = await startEmailLinkVerificationForReset(registeredEmail, newPass);
+      if (out.status === 'already_verified' && out.idToken) {
+        await completeProfileEmailPasswordChange(out.idToken, newPass);
+      } else if (out.status === 'existing_account') {
+        setPassVerifyStep('existing_user');
+        setPassMsg({
+          type: 'err',
+          text: 'This email is already registered in Firebase Auth. Use "Verify with Google (1-Tap)" above or send a Firebase reset link.',
+        });
+      } else {
+        setPassVerifyStep('link_sent');
+        setPassCooldown(60);
+        setPassMsg({
+          type: 'ok',
+          text: `Verification link sent to ${registeredEmail}. Check Inbox & Spam folder, then tap "I Have Verified My Email".`,
+        });
+      }
+    } catch (err) {
+      setPassMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
+  const handleProfileCheckEmailVerified = async () => {
+    setPassMsg(null);
+    setPassLoading(true);
+    try {
+      const res = await checkEmailVerifiedAndGetToken();
+      if (!res.verified || !res.idToken) {
+        setPassMsg({
+          type: 'err',
+          text: 'Email is not verified yet. Open the link from your Inbox / Spam folder, then tap this button again.',
+        });
+        return;
+      }
+      await completeProfileEmailPasswordChange(res.idToken, newPass);
+    } catch (err) {
+      setPassMsg({ type: 'err', text: err instanceof Error ? err.message : 'Verification failed.' });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
+  const handleProfileResendLink = async () => {
+    if (passCooldown > 0) return;
+    setPassMsg(null);
+    setPassLoading(true);
+    try {
+      await resendCurrentUserVerificationEmail();
+      setPassCooldown(60);
+      setPassMsg({
+        type: 'ok',
+        text: 'Verification link re-sent. Please check your Inbox and Spam folder.',
+      });
+    } catch (err) {
+      setPassMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setPassLoading(false);
+    }
+  };
+
+  const handleProfileSendResetLink = async () => {
+    const registeredEmail = String(user.email || '').trim().toLowerCase();
+    if (!registeredEmail) return;
+    setPassMsg(null);
+    setPassLoading(true);
+    try {
+      await sendFirebasePasswordResetEmailForExisting(registeredEmail);
+      setPassCooldown(60);
+      setPassMsg({
+        type: 'ok',
+        text: `Reset link sent to ${registeredEmail}. Set your password via that email link, then enter that password below and verify — or use "Verify with Google (1-Tap)".`,
+      });
+      setPassVerifyStep('choose');
+    } catch (err) {
+      setPassMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setPassLoading(false);
     }
   };
 
@@ -1749,113 +1939,382 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   </div>
                 )}
 
-                {/* Change Password */}
+                {/* Change / Reset Password */}
                 {profileSub === 'password' && (
                   <div className="space-y-4">
-                    <form
-                      onSubmit={handleChangePasswordSubmit}
-                      className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 space-y-4"
-                    >
-                      <h2 className="font-display text-lg font-extrabold">Change Password</h2>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Enter your current and new strong password. Your request goes to the Admin Password Requests tab — your password updates once Admin approves it.
-                      </p>
-                      <div className="relative">
-                        <input
-                          type={showCurPass ? 'text' : 'password'}
-                          required
-                          value={curPass}
-                          onChange={(e) => setCurPass(e.target.value)}
-                          placeholder="Current Password"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowCurPass((s) => !s)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          aria-label="Toggle current password"
-                        >
-                          {showCurPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                      <div className="relative">
-                        <input
-                          type={showNewPass ? 'text' : 'password'}
-                          required
-                          value={newPass}
-                          onChange={(e) => setNewPass(e.target.value)}
-                          placeholder="New Strong Password"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewPass((s) => !s)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          aria-label="Toggle new password"
-                        >
-                          {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                      <div className="p-3.5 rounded-2xl border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1.5">
-                        <p className="font-bold mb-1">Required Password Standards</p>
-                        {[
-                          { ok: passRules.len, label: 'Minimum 8 characters' },
-                          { ok: passRules.upper, label: 'At least one uppercase letter (A-Z)' },
-                          { ok: passRules.lower, label: 'At least one lowercase letter (a-z)' },
-                          { ok: passRules.num, label: 'At least one number (0-9)' },
-                          { ok: passRules.special, label: 'At least one special character (!@#$%^&*...)' },
-                        ].map((r) => (
-                          <div
-                            key={r.label}
-                            className={`flex items-center gap-2 ${
-                              r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                    {passwordResetMode === 'admin' ? (
+                      <form
+                        onSubmit={handleChangePasswordSubmit}
+                        className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 space-y-4"
+                      >
+                        <h2 className="font-display text-lg font-extrabold">Change Password</h2>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Enter your current and new strong password. Your request goes to the Admin Password Requests tab — your password updates once Admin approves it.
+                        </p>
+                        <div className="relative">
+                          <input
+                            type={showCurPass ? 'text' : 'password'}
+                            required
+                            value={curPass}
+                            onChange={(e) => setCurPass(e.target.value)}
+                            placeholder="Current Password"
+                            className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowCurPass((s) => !s)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle current password"
+                          >
+                            {showCurPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        <div className="relative">
+                          <input
+                            type={showNewPass ? 'text' : 'password'}
+                            required
+                            value={newPass}
+                            onChange={(e) => setNewPass(e.target.value)}
+                            placeholder="New Strong Password"
+                            className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPass((s) => !s)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle new password"
+                          >
+                            {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        <div className="p-3.5 rounded-2xl border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1.5">
+                          <p className="font-bold mb-1">Required Password Standards</p>
+                          {[
+                            { ok: passRules.len, label: 'Minimum 8 characters' },
+                            { ok: passRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                            { ok: passRules.lower, label: 'At least one lowercase letter (a-z)' },
+                            { ok: passRules.num, label: 'At least one number (0-9)' },
+                            { ok: passRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                          ].map((r) => (
+                            <div
+                              key={r.label}
+                              className={`flex items-center gap-2 ${
+                                r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>{r.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="relative">
+                          <input
+                            type={showConfPass ? 'text' : 'password'}
+                            required
+                            value={confPass}
+                            onChange={(e) => setConfPass(e.target.value)}
+                            placeholder="Confirm New Password"
+                            className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfPass((s) => !s)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            aria-label="Toggle confirm password"
+                          >
+                            {showConfPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        {passMsg && (
+                          <p
+                            className={`text-xs font-semibold ${
+                              passMsg.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
                             }`}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                            <span>{r.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="relative">
-                        <input
-                          type={showConfPass ? 'text' : 'password'}
-                          required
-                          value={confPass}
-                          onChange={(e) => setConfPass(e.target.value)}
-                          placeholder="Confirm New Password"
-                          className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                        />
+                            {passMsg.text}
+                          </p>
+                        )}
                         <button
-                          type="button"
-                          onClick={() => setShowConfPass((s) => !s)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          aria-label="Toggle confirm password"
+                          type="submit"
+                          disabled={!allPassRulesOk}
+                          className="w-full py-3 rounded-xl bg-[#0B4F28] disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
                         >
-                          {showConfPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          Send Request to Admin
                         </button>
+                      </form>
+                    ) : (
+                      <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-6 space-y-4">
+                        <div>
+                          <h2 className="font-display text-lg font-extrabold">
+                            Change / Reset Password
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            Verify your registered email to update your password instantly — no current password or Admin approval needed.
+                          </p>
+                          <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-[#DCE8DF] dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 max-w-full">
+                            <Mail className="w-3.5 h-3.5 text-[#0B4F28] shrink-0" />
+                            <span className="truncate">{user.email || 'No email registered'}</span>
+                          </div>
+                        </div>
+
+                        {!isClientFirebaseConfigured && (
+                          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                            Email verification is not configured on this website yet. Please contact the Library Admin.
+                          </div>
+                        )}
+
+                        {passVerifyStep === 'google_verified' ? (
+                          <form onSubmit={handleProfileGoogleSubmit} className="space-y-3">
+                            <div className="p-3 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-[#0B4F28] dark:text-emerald-200 flex items-center gap-2 font-semibold">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span className="truncate">Verified: {user.email}</span>
+                            </div>
+                            <div className="relative">
+                              <input
+                                type={showNewPass ? 'text' : 'password'}
+                                required
+                                value={newPass}
+                                onChange={(e) => setNewPass(e.target.value)}
+                                placeholder="New Strong Password"
+                                className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowNewPass((s) => !s)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                aria-label="Toggle new password"
+                              >
+                                {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                              </button>
+                            </div>
+                            <div className="p-3.5 rounded-2xl border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1.5">
+                              <p className="font-bold mb-1">Required Password Standards</p>
+                              {[
+                                { ok: passRules.len, label: 'Minimum 8 characters' },
+                                { ok: passRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                                { ok: passRules.lower, label: 'At least one lowercase letter (a-z)' },
+                                { ok: passRules.num, label: 'At least one number (0-9)' },
+                                { ok: passRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                              ].map((r) => (
+                                <div
+                                  key={r.label}
+                                  className={`flex items-center gap-2 ${
+                                    r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{r.label}</span>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="relative">
+                              <input
+                                type={showConfPass ? 'text' : 'password'}
+                                required
+                                value={confPass}
+                                onChange={(e) => setConfPass(e.target.value)}
+                                placeholder="Confirm New Password"
+                                className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowConfPass((s) => !s)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                aria-label="Toggle confirm password"
+                              >
+                                {showConfPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                              </button>
+                            </div>
+                            {passMsg && (
+                              <p
+                                className={`text-xs font-semibold ${
+                                  passMsg.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600'
+                                }`}
+                              >
+                                {passMsg.text}
+                              </p>
+                            )}
+                            <button
+                              type="submit"
+                              disabled={!allPassRulesOk || passLoading}
+                              className="w-full py-3 rounded-xl bg-[#0B4F28] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              {passLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                              Update Password Now
+                            </button>
+                          </form>
+                        ) : passVerifyStep === 'link_sent' ? (
+                          <div className="space-y-3">
+                            <div className="p-3.5 rounded-2xl bg-[#EAF7EF] dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-[#0B4F28] dark:text-emerald-200 space-y-1">
+                              <p className="font-bold flex items-center gap-1.5">
+                                <Mail className="w-4 h-4 shrink-0" />
+                                Verification Link Sent!
+                              </p>
+                              <p>
+                                Check your <strong>Inbox</strong> and <strong>Spam / Promotions</strong> folder for {user.email}. Click the link, then tap the button below.
+                              </p>
+                            </div>
+                            {passMsg && (
+                              <p
+                                className={`text-xs font-semibold ${
+                                  passMsg.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600'
+                                }`}
+                              >
+                                {passMsg.text}
+                              </p>
+                            )}
+                            <button
+                              type="button"
+                              disabled={passLoading}
+                              onClick={handleProfileCheckEmailVerified}
+                              className="w-full py-3 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              {passLoading ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-4 h-4" />
+                              )}
+                              I Have Verified — Update Password
+                            </button>
+                            <div className="flex items-center justify-between text-xs">
+                              <button
+                                type="button"
+                                disabled={passCooldown > 0 || passLoading}
+                                onClick={handleProfileResendLink}
+                                className="font-semibold text-[#0B4F28] dark:text-emerald-400 disabled:text-slate-400 cursor-pointer"
+                              >
+                                {passCooldown > 0 ? `Resend in ${passCooldown}s` : 'Resend Link'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPassVerifyStep('choose')}
+                                className="font-semibold text-slate-500 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={passLoading || !isClientFirebaseConfigured || !user.email}
+                              onClick={handleProfileGoogleVerify}
+                              className="w-full py-2.5 px-4 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-[#0B4F28] disabled:opacity-50 text-slate-800 dark:text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+                            >
+                              {passLoading ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-[#0B4F28]" />
+                              ) : (
+                                <ShieldCheck className="w-4 h-4 text-[#0B4F28]" />
+                              )}
+                              Verify with Google (1-Tap — Fastest)
+                            </button>
+
+                            {passVerifyStep === 'existing_user' && (
+                              <button
+                                type="button"
+                                disabled={passLoading || !isClientFirebaseConfigured}
+                                onClick={handleProfileSendResetLink}
+                                className="w-full py-2 px-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold cursor-pointer"
+                              >
+                                Send Firebase Reset Link to {user.email}
+                              </button>
+                            )}
+
+                            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                              <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                              <span>OR VERIFY VIA EMAIL LINK</span>
+                              <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+                            </div>
+
+                            <form onSubmit={handleProfileSendEmailLink} className="space-y-3">
+                              <div className="relative">
+                                <input
+                                  type={showNewPass ? 'text' : 'password'}
+                                  required
+                                  value={newPass}
+                                  onChange={(e) => setNewPass(e.target.value)}
+                                  placeholder="New Strong Password"
+                                  className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowNewPass((s) => !s)}
+                                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                  aria-label="Toggle new password"
+                                >
+                                  {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                              </div>
+                              <div className="p-3.5 rounded-2xl border border-[#DCE8DF] dark:border-slate-700 text-xs space-y-1.5">
+                                <p className="font-bold mb-1">Required Password Standards</p>
+                                {[
+                                  { ok: passRules.len, label: 'Minimum 8 characters' },
+                                  { ok: passRules.upper, label: 'At least one uppercase letter (A-Z)' },
+                                  { ok: passRules.lower, label: 'At least one lowercase letter (a-z)' },
+                                  { ok: passRules.num, label: 'At least one number (0-9)' },
+                                  { ok: passRules.special, label: 'At least one special character (!@#$%^&*...)' },
+                                ].map((r) => (
+                                  <div
+                                    key={r.label}
+                                    className={`flex items-center gap-2 ${
+                                      r.ok ? 'text-emerald-700 dark:text-emerald-400 font-semibold' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{r.label}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="relative">
+                                <input
+                                  type={showConfPass ? 'text' : 'password'}
+                                  required
+                                  value={confPass}
+                                  onChange={(e) => setConfPass(e.target.value)}
+                                  placeholder="Confirm New Password"
+                                  className="w-full pl-4 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowConfPass((s) => !s)}
+                                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                  aria-label="Toggle confirm password"
+                                >
+                                  {showConfPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                              </div>
+                              {passMsg && (
+                                <p
+                                  className={`text-xs font-semibold ${
+                                    passMsg.type === 'ok' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-600'
+                                  }`}
+                                >
+                                  {passMsg.text}
+                                </p>
+                              )}
+                              <button
+                                type="submit"
+                                disabled={!allPassRulesOk || passLoading || !isClientFirebaseConfigured || !user.email}
+                                className="w-full py-3 rounded-xl bg-[#0B4F28] disabled:opacity-50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                              >
+                                {passLoading ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Mail className="w-4 h-4" />
+                                )}
+                                Send Verification Link
+                              </button>
+                            </form>
+                          </>
+                        )}
                       </div>
-                      {passMsg && (
-                        <p
-                          className={`text-xs font-semibold ${
-                            passMsg.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
-                          }`}
-                        >
-                          {passMsg.text}
-                        </p>
-                      )}
-                      <button
-                        type="submit"
-                        disabled={!allPassRulesOk}
-                        className="w-full py-3 rounded-xl bg-[#0B4F28] disabled:opacity-50 text-white text-sm font-bold cursor-pointer"
-                      >
-                        Send Request to Admin
-                      </button>
-                    </form>
+                    )}
 
                     {passwordRequests.length > 0 && (
                       <div className="rounded-3xl bg-white dark:bg-slate-900 border border-[#DCE8DF] dark:border-slate-800 p-5 space-y-3">
                         <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                          Password Request Status
+                          Password Change History
                         </h3>
                         <div className="space-y-2.5">
                           {passwordRequests.slice(0, 5).map((pr) => (
@@ -1865,10 +2324,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             >
                               <div className="min-w-0">
                                 <p className="text-xs font-bold text-slate-900 dark:text-white">
-                                  {pr.type === 'CHANGE' ? 'Change Password Request' : 'Forgot Password Reset'}
+                                  {pr.type === 'CHANGE' ? 'Change Password' : 'Forgot Password Reset'}
                                 </p>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                  {pr.status === 'PENDING'
+                                  {pr.verifiedVia === 'FIREBASE_EMAIL'
+                                    ? 'Verified via email — your new password is active'
+                                    : pr.status === 'PENDING'
                                     ? 'Waiting for Admin approval — password unchanged yet'
                                     : pr.status === 'APPROVED'
                                     ? 'Approved by Admin — your new password is active'
@@ -1884,7 +2345,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                                     : 'bg-red-100 text-[#D92D20]'
                                 }`}
                               >
-                                {pr.status === 'REJECTED' ? 'DECLINED' : pr.status}
+                                {pr.verifiedVia === 'FIREBASE_EMAIL'
+                                  ? 'EMAIL VERIFIED'
+                                  : pr.status === 'REJECTED'
+                                  ? 'DECLINED'
+                                  : pr.status}
                               </span>
                             </div>
                           ))}
