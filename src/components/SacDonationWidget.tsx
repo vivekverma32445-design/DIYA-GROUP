@@ -45,6 +45,8 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
   const dragActiveRef = React.useRef(false);
   const movedRef = React.useRef(false);
   const overCloseRef = React.useRef(false);
+  const suppressClickRef = React.useRef(false);
+  const activePointerIdRef = React.useRef<number | null>(null);
   const pointerOffsetRef = React.useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const startClientRef = React.useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
@@ -172,34 +174,45 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
       dy: e.clientY - rect.top,
     };
     startClientRef.current = { x: e.clientX, y: e.clientY };
+    activePointerIdRef.current = e.pointerId;
     movedRef.current = false;
     overCloseRef.current = false;
     dragActiveRef.current = false;
-
-    try {
-      btn.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore if pointer capture unavailable
-    }
+    suppressClickRef.current = false;
 
     clearHoldTimer();
     holdTimerRef.current = window.setTimeout(() => {
+      if (activePointerIdRef.current === null) return;
       dragActiveRef.current = true;
       setIsHolding(true);
+      try {
+        btn.setPointerCapture(activePointerIdRef.current);
+      } catch {
+        // Ignore if pointer capture unavailable
+      }
       setDragPos(clampToViewport(rect.left, rect.top));
-    }, 180);
+    }, 450);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (activePointerIdRef.current !== e.pointerId) return;
     const moveDist = Math.hypot(
       e.clientX - startClientRef.current.x,
       e.clientY - startClientRef.current.y
     );
 
-    if (!dragActiveRef.current && moveDist > 8) {
+    if (!dragActiveRef.current && moveDist > 12) {
       clearHoldTimer();
       dragActiveRef.current = true;
       setIsHolding(true);
+      const btn = buttonRef.current;
+      if (btn) {
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if pointer capture unavailable
+        }
+      }
     }
 
     if (!dragActiveRef.current) return;
@@ -220,6 +233,8 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
 
   const finishPointer = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
     clearHoldTimer();
+    const wasActivePointer = activePointerIdRef.current === e.pointerId;
+    activePointerIdRef.current = null;
     const btn = buttonRef.current;
     const rect = btn?.getBoundingClientRect();
     if (btn) {
@@ -241,7 +256,10 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
     setIsHolding(false);
     setIsOverClose(false);
 
+    if (!wasActivePointer && !wasDragging) return;
+
     if (wasDragging && wasOverClose) {
+      suppressClickRef.current = true;
       setDragPos(null);
       setDismissed(true);
       return;
@@ -262,9 +280,20 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
     }
     setDragPos(null);
 
-    if (!wasDragging && !wasMoved && !cancelled) {
-      setOpen(true);
+    if (wasMoved) {
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 250);
     }
+  };
+
+  const handleButtonClick = () => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    setOpen(true);
   };
 
   const handleCopyUpi = async () => {
@@ -316,14 +345,15 @@ export const SacDonationWidget: React.FC<SacDonationWidgetProps> = ({
         ref={buttonRef}
         type="button"
         style={positionedStyle}
+        onClick={handleButtonClick}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishPointer(e, false)}
         onPointerCancel={(e) => finishPointer(e, true)}
         onContextMenu={(e) => e.preventDefault()}
         aria-label="Donate for SAC Free Competition (Hold & drag to move or drop on bottom X to hide)"
-        title="Tap to donate · Hold & drag to move or drop on bottom × to hide"
-        className={`fixed z-[75] print:hidden select-none touch-none group flex items-center overflow-hidden rounded-full bg-gradient-to-r from-[#8B1E1E] via-[#B45309] to-[#8B1E1E] text-white shadow-[0_6px_22px_rgba(139,30,30,0.45)] border-2 border-amber-300/90 cursor-grab active:cursor-grabbing ${
+        title="Click to donate · Hold & drag to move or drop on bottom × to hide"
+        className={`fixed z-[75] print:hidden select-none touch-none group flex items-center overflow-hidden rounded-full bg-gradient-to-r from-[#8B1E1E] via-[#B45309] to-[#8B1E1E] text-white shadow-[0_6px_22px_rgba(139,30,30,0.45)] border-2 border-amber-300/90 cursor-pointer active:cursor-grabbing ${
           !dragPos && dock.y === null ? 'bottom-20 sm:bottom-5 right-3 sm:right-5' : ''
         } ${
           isHolding

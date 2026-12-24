@@ -1276,7 +1276,7 @@ export const SamratAshokClubPortal: React.FC<SamratAshokClubPortalProps> = ({
                         maxLength={10}
                         value={mobile}
                         onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                        placeholder="9876543210"
+                        placeholder="Enter 10-digit mobile number"
                         className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
                       />
                     </div>

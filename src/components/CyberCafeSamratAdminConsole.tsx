@@ -24,7 +24,9 @@ import type {
   SacAuditLog,
   StaffPortalAccessInfo,
 } from '../types';
-import { CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
+import { AdminEmailResetPanel } from './AdminEmailResetPanel';
+import { AdminPanelSwitcher, type UnifiedAdminPanelId } from './AdminPanelSwitcher';
+import { BrandLogo, CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
 import { CyberCafeAdminPanel, type CyberCafeAdminTab } from './CyberCafeAdminPanel';
 import { SamratAshokAdminPanel, type SacAdminSubTab } from './SamratAshokAdminPanel';
 
@@ -42,10 +44,13 @@ interface CyberCafeSamratAdminConsoleProps {
   initialUser: PublicUser;
   initialSettings: LibrarySettings;
   initialCafeSettings?: CyberCafeSettings;
+  activeSubUnit?: PersistedCafeSacSubUnit;
+  onSubUnitChange?: (sub: PersistedCafeSacSubUnit) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onLogout: () => void;
   onSwitchToWelcome: () => void;
+  onSwitchAdminPanel?: (panel: UnifiedAdminPanelId) => void;
   onUserUpdated?: (user: PublicUser) => void;
 }
 
@@ -84,14 +89,25 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
   initialUser,
   initialSettings,
   initialCafeSettings,
+  activeSubUnit,
+  onSubUnitChange,
   theme,
   onToggleTheme,
   onLogout,
   onSwitchToWelcome,
+  onSwitchAdminPanel,
   onUserUpdated,
 }) => {
-  const [subUnit, setSubUnit] = useState<PersistedCafeSacSubUnit>(() =>
-    getSavedCafeSacSubUnit()
+  const [internalSubUnit, setInternalSubUnit] = useState<PersistedCafeSacSubUnit>(() =>
+    activeSubUnit || getSavedCafeSacSubUnit()
+  );
+  const subUnit = activeSubUnit ?? internalSubUnit;
+  const setSubUnit = useCallback(
+    (next: PersistedCafeSacSubUnit) => {
+      setInternalSubUnit(next);
+      onSubUnitChange?.(next);
+    },
+    [onSubUnitChange]
   );
   const [sacTab, setSacTab] = useState<SacAdminSubTab>('dashboard');
   const [cafeTab, setCafeTab] = useState<CyberCafeAdminTab>('dashboard');
@@ -111,6 +127,7 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [credModalOpen, setCredModalOpen] = useState(false);
+  const [credMode, setCredMode] = useState<'change' | 'email'>('change');
   const [credForm, setCredForm] = useState({
     currentPassword: '',
     newMobile: initialUser.mobile || '',
@@ -246,53 +263,16 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
     <div className="min-h-screen bg-[#F7FAF8] dark:bg-[#0B120E] text-slate-900 dark:text-slate-100 pb-12">
       {/* Unified Sticky Top Bar — Library Admin Style with Compact Top-Left Vertical Switcher */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#DCE8DF] dark:border-slate-800 print:hidden">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-3">
-          {/* Top-Left Compact Stacked Switcher (SAC Panel on top, Cyber Cafe Panel below) + Active Title */}
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
+          {/* Top-Left Active Panel Brand Logo & Title */}
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              role="tablist"
-              aria-label="Switch Admin Panel"
-              className="flex flex-col gap-1 shrink-0 bg-slate-100/90 dark:bg-slate-800/90 p-1 rounded-xl border border-slate-200 dark:border-slate-700"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subUnit === 'samrat'}
-                onClick={() => setSubUnit('samrat')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
-                  subUnit === 'samrat'
-                    ? 'bg-[#8B1E1E] text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700'
-                }`}
-              >
-                <img
-                  src={sacLogoUrl}
-                  alt=""
-                  className="w-3.5 h-3.5 rounded-full object-contain bg-white shrink-0"
-                />
-                <span>SAC Panel</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={subUnit === 'cyber'}
-                onClick={() => setSubUnit('cyber')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-extrabold leading-tight transition-colors whitespace-nowrap cursor-pointer ${
-                  subUnit === 'cyber'
-                    ? 'bg-[#0F2C5C] text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700'
-                }`}
-              >
-                <img
-                  src={CYBER_CAFE_LOGO_URL}
-                  alt=""
-                  className="w-3.5 h-3.5 rounded object-contain bg-white shrink-0"
-                />
-                <span>Cyber Cafe Panel</span>
-              </button>
-            </div>
-
-            <div className="min-w-0 hidden sm:block">
+            <BrandLogo
+              key={subUnit}
+              customLogoUrl={subUnit === 'samrat' ? sacLogoUrl : CYBER_CAFE_LOGO_URL}
+              variant={subUnit === 'samrat' ? 'samrat' : 'cyber'}
+              size="sm"
+            />
+            <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {subUnit === 'samrat'
                   ? cafeSettings.sacOrgName || 'सम्राट अशोक क्लब'
@@ -358,6 +338,22 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
             </button>
           </div>
         </div>
+
+        {/* Unified 3-Panel Switcher (Library · SAC · Cyber Cafe) */}
+        <AdminPanelSwitcher
+          activePanel={subUnit}
+          onSelectPanel={(panel) => {
+            if (panel === 'library') {
+              onSwitchAdminPanel?.('library');
+            } else {
+              setSubUnit(panel);
+              onSwitchAdminPanel?.(panel);
+            }
+          }}
+          libraryLogoUrl={settings.customLogoUrl}
+          sacLogoUrl={sacLogoUrl}
+          cyberLogoUrl={CYBER_CAFE_LOGO_URL}
+        />
 
         {/* Single-Line Horizontal Underline Tab Bar (Exact Library Admin Style: Dashboard -> Verifications -> ...) */}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 border-t border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
@@ -473,10 +469,7 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
       {/* Update Cyber Cafe & SAC Admin Login Credentials Modal */}
       {credModalOpen && (
         <div className="fixed inset-0 z-[60] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade print:hidden">
-          <form
-            onSubmit={handleUpdateCreds}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
-          >
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#0F2C5C] dark:text-blue-400 flex items-center justify-center">
@@ -487,7 +480,7 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
                     Cyber Cafe &amp; SAC Admin Credentials
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Update login mobile or password for Panel 2
+                    Update login mobile or reset password via official Admin Gmail
                   </p>
                 </div>
               </div>
@@ -501,76 +494,116 @@ export const CyberCafeSamratAdminConsole: React.FC<CyberCafeSamratAdminConsolePr
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Current Password *
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={credForm.currentPassword}
-                  onChange={(e) =>
-                    setCredForm((prev) => ({ ...prev, currentPassword: e.target.value }))
-                  }
-                  placeholder="Enter current admin password"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Admin Login Mobile (10 digits)
-                </label>
-                <input
-                  type="tel"
-                  maxLength={10}
-                  value={credForm.newMobile}
-                  onChange={(e) =>
-                    setCredForm((prev) => ({
-                      ...prev,
-                      newMobile: e.target.value.replace(/\D/g, '').slice(0, 10),
-                    }))
-                  }
-                  placeholder="10-digit mobile"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  New Password (optional if only updating mobile)
-                </label>
-                <input
-                  type="password"
-                  minLength={6}
-                  value={credForm.newPassword}
-                  onChange={(e) =>
-                    setCredForm((prev) => ({ ...prev, newPassword: e.target.value }))
-                  }
-                  placeholder="Min 6 characters"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
-                onClick={() => setCredModalOpen(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                onClick={() => setCredMode('change')}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  credMode === 'change'
+                    ? 'bg-white dark:bg-slate-900 text-[#0F2C5C] dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
               >
-                Cancel
+                Use Current Password
               </button>
               <button
-                type="submit"
-                disabled={savingCreds}
-                className="px-4 py-2 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                type="button"
+                onClick={() => setCredMode('email')}
+                className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  credMode === 'email'
+                    ? 'bg-white dark:bg-slate-900 text-[#0F2C5C] dark:text-blue-400 shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
               >
-                {savingCreds ? 'Updating...' : 'Save Credentials'}
+                Reset via Admin Gmail
               </button>
             </div>
-          </form>
+
+            {credMode === 'email' ? (
+              <AdminEmailResetPanel
+                panel="cyber-sac"
+                submitLabel="Reset Password"
+                onSuccess={(msg) => {
+                  setCredModalOpen(false);
+                  setCredForm((prev) => ({ ...prev, currentPassword: '', newPassword: '' }));
+                  showToast('ok', msg);
+                  onLogout();
+                }}
+              />
+            ) : (
+              <form onSubmit={handleUpdateCreds} className="space-y-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Current Password *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={credForm.currentPassword}
+                      onChange={(e) =>
+                        setCredForm((prev) => ({ ...prev, currentPassword: e.target.value }))
+                      }
+                      placeholder="Enter current admin password"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Admin Login Mobile (10 digits)
+                    </label>
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      value={credForm.newMobile}
+                      onChange={(e) =>
+                        setCredForm((prev) => ({
+                          ...prev,
+                          newMobile: e.target.value.replace(/\D/g, '').slice(0, 10),
+                        }))
+                      }
+                      placeholder="10-digit mobile"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      New Password (optional if only updating mobile)
+                    </label>
+                    <input
+                      type="password"
+                      minLength={6}
+                      value={credForm.newPassword}
+                      onChange={(e) =>
+                        setCredForm((prev) => ({ ...prev, newPassword: e.target.value }))
+                      }
+                      placeholder="Min 6 characters"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCredModalOpen(false)}
+                    className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCreds}
+                    className="px-4 py-2 rounded-xl bg-[#0F2C5C] hover:bg-[#1E3A8A] text-white text-xs font-bold cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                  >
+                    {savingCreds ? 'Updating...' : 'Save Credentials'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

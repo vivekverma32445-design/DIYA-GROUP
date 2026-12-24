@@ -268,10 +268,6 @@ async function authenticateRequest(
   return { db, auth: { user, token, session } };
 }
 
-function resolveAdminPanelScope(auth: AuthContext): AdminPanelScope {
-  return auth.session.adminPanel || auth.user.adminPanel || 'library';
-}
-
 async function requireAdmin(
   req: Request,
   backend: StorageBackend
@@ -291,33 +287,14 @@ async function requireLibraryAdmin(
   req: Request,
   backend: StorageBackend
 ): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
-  const res = await requireAdmin(req, backend);
-  if (res.errorResponse) return res;
-  if (resolveAdminPanelScope(res.auth!) !== 'library') {
-    return {
-      db: res.db,
-      errorResponse: jsonResponse({ error: 'Digital Library Administrator access required.' }, 403),
-    };
-  }
-  return res;
+  return requireAdmin(req, backend);
 }
 
 async function requireCafeSacAdmin(
   req: Request,
   backend: StorageBackend
 ): Promise<{ auth?: AuthContext; errorResponse?: Response; db: DatabaseState }> {
-  const res = await requireAdmin(req, backend);
-  if (res.errorResponse) return res;
-  if (resolveAdminPanelScope(res.auth!) !== 'cyber-sac') {
-    return {
-      db: res.db,
-      errorResponse: jsonResponse(
-        { error: 'Cyber Cafe & Samrat Ashok Club Administrator access required.' },
-        403
-      ),
-    };
-  }
-  return res;
+  return requireAdmin(req, backend);
 }
 
 function verifyStaffPortalAccessToken(req: Request, db: DatabaseState): boolean {
@@ -1626,6 +1603,112 @@ export async function handleApiRequest(
     });
   }
 
+  // Auth: Admin Password Reset via Fixed Official Gmail (Firebase Email Verification)
+  if (method === 'POST' && pathname === '/api/auth/admin/complete-email-reset') {
+    const FIXED_ADMIN_RESET_EMAIL = 'diyasvdgroup563@gmail.com';
+    const body = await readJsonBody<{
+      panel?: AdminPanelScope;
+      firebaseIdToken?: string;
+      newPassword?: string;
+      confirmPassword?: string;
+    }>(req);
+
+    const panel: AdminPanelScope = body.panel === 'cyber-sac' ? 'cyber-sac' : 'library';
+    const idToken = String(body.firebaseIdToken || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    if (panel === 'cyber-sac' && (env.CAFE_ADMIN_PASSWORD || '').trim()) {
+      return jsonResponse(
+        {
+          error:
+            'Cyber Cafe & SAC Admin password is managed via server secret (CAFE_ADMIN_PASSWORD).',
+        },
+        400
+      );
+    }
+    if (!idToken) {
+      return jsonResponse({ error: 'Email verification token is missing.' }, 400);
+    }
+    if (newPassword.length < 6) {
+      return jsonResponse({ error: 'New password must be at least 6 characters.' }, 400);
+    }
+    if (newPassword !== confirmPassword) {
+      return jsonResponse({ error: 'New password and Confirm password do not match.' }, 400);
+    }
+
+    const projectId = extractFirebaseProjectIdFromEnv(backend.projectId, env);
+    if (!projectId) {
+      return jsonResponse(
+        { error: 'Firebase project is not configured on the server yet.' },
+        503
+      );
+    }
+
+    let verifiedEmail = '';
+    try {
+      const verified = await verifyFirebaseIdToken(idToken, projectId);
+      verifiedEmail = verified.email.trim().toLowerCase();
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Email verification failed.' },
+        401
+      );
+    }
+
+    if (verifiedEmail !== FIXED_ADMIN_RESET_EMAIL) {
+      return jsonResponse(
+        {
+          error: 'This Google account is not authorized to reset admin passwords.',
+        },
+        403
+      );
+    }
+
+    const hashed = await hashPassword(newPassword);
+    const defaultCafeAdmin =
+      panel === 'cyber-sac' ? await createDefaultCafeAdminUser(env) : null;
+
+    await backend.mutate((db) => {
+      if (panel === 'cyber-sac') {
+        let cafeAdmin = db.users.find(
+          (u) => u.role === 'admin' && u.adminPanel === 'cyber-sac'
+        );
+        if (!cafeAdmin && defaultCafeAdmin) {
+          cafeAdmin = defaultCafeAdmin;
+          db.users.push(cafeAdmin);
+        }
+        if (cafeAdmin) {
+          cafeAdmin.passwordHash = hashed;
+          db.sessions = db.sessions.filter(
+            (s) => !(s.userId === cafeAdmin!.id || s.adminPanel === 'cyber-sac')
+          );
+        }
+      } else {
+        const libraryAdmin = db.users.find(
+          (u) => u.role === 'admin' && (u.adminPanel || 'library') === 'library'
+        );
+        if (libraryAdmin) {
+          libraryAdmin.passwordHash = hashed;
+          db.sessions = db.sessions.filter(
+            (s) =>
+              !(
+                s.userId === libraryAdmin.id ||
+                (s.role === 'admin' && (s.adminPanel || 'library') === 'library')
+              )
+          );
+        }
+      }
+    });
+
+    return jsonResponse({
+      ok: true,
+      message: `${
+        panel === 'cyber-sac' ? 'Cyber Cafe & SAC' : 'Digital Library'
+      } Admin password reset successfully via ${FIXED_ADMIN_RESET_EMAIL}. Please sign in with your new password.`,
+    });
+  }
+
   // Auth: Login
   if (method === 'POST' && pathname === '/api/auth/login') {
     const body = await readJsonBody<{
@@ -2180,7 +2263,7 @@ export async function handleApiRequest(
         aadhaarNumber?: string;
         photoUrl?: string;
         shiftId?: ShiftId;
-        planDuration?: 1 | 2 | 3;
+        planDuration?: number;
         seatNumber?: number;
         paymentMethod?: 'UPI' | 'CASH';
         utr?: string | null;
@@ -2550,7 +2633,7 @@ export async function handleApiRequest(
     }
     const body = await readJsonBody<{
       shiftId?: ShiftId;
-      planDuration?: 1 | 2 | 3;
+      planDuration?: number;
       seatNumber?: number;
       utr?: string;
       screenshotUrl?: string;
@@ -3144,6 +3227,29 @@ export async function handleApiRequest(
     }
   }
 
+  // Admin: Delete Verification Record
+  if (method === 'DELETE') {
+    const regDeleteMatch = matchPath(pathname, '/api/admin/registrations/:id');
+    if (regDeleteMatch) {
+      const authRes = await requireLibraryAdmin(req, backend);
+      if (authRes.errorResponse) return authRes.errorResponse;
+      const regId = regDeleteMatch.id;
+      const out = await backend.mutate((db) => {
+        const before = db.registrationRequests.length;
+        db.registrationRequests = db.registrationRequests.filter((r) => r.id !== regId);
+        if (db.registrationRequests.length === before) {
+          return { error: 'Verification record not found.', status: 404 as const };
+        }
+        return { status: 200 as const, ok: true };
+      });
+      if ('error' in out) {
+        return jsonResponse({ error: out.error }, out.status);
+      }
+      backend.onBroadcast?.('registration_deleted');
+      return jsonResponse(out);
+    }
+  }
+
   // Admin: Add Student Directly (Offline Desk Admission with Unique Login ID & Password)
   if (method === 'POST' && pathname === '/api/admin/students') {
     const authRes = await requireLibraryAdmin(req, backend);
@@ -3162,7 +3268,7 @@ export async function handleApiRequest(
       photoUrl?: string | null;
       password?: string;
       shiftId: ShiftId;
-      planDuration: 1 | 2 | 3;
+      planDuration: number;
       seatNumber: number;
       paymentMethod?: 'CASH' | 'UPI';
       amount?: number;
@@ -3323,7 +3429,7 @@ export async function handleApiRequest(
       const studentId = allotMatch.id;
       const body = await readJsonBody<{
         shiftId: ShiftId;
-        planDuration: 1 | 2 | 3;
+        planDuration: number;
         seatNumber: number;
         amount?: number;
         method?: 'CASH' | 'UPI';
@@ -3774,27 +3880,28 @@ export async function handleApiRequest(
     }
   }
 
-  // Admin: Delete Unused Shift
+  // Admin: Delete Shift (supports ?force=1 to unassign students safely before deletion)
   if (method === 'DELETE') {
     const delShiftMatch = matchPath(pathname, '/api/admin/shifts/:id');
     if (delShiftMatch) {
       const authRes = await requireLibraryAdmin(req, backend);
       if (authRes.errorResponse) return authRes.errorResponse;
       const shiftId = delShiftMatch.id as ShiftId;
+      const forceDelete = url.searchParams.get('force') === '1';
       const out = await backend.mutate((db) => {
         if (db.shifts.length <= 1) {
           return { error: 'At least one shift must remain active.', status: 400 as const };
         }
-        const inUse = db.users.some(
+        const assignedUsers = db.users.filter(
           (u) =>
             u.role === 'student' &&
             !u.deletedAt &&
             u.shiftId === shiftId &&
             (u.membershipStatus === 'ACTIVE' || u.membershipStatus === 'EXPIRED')
         );
-        if (inUse) {
+        if (assignedUsers.length > 0 && !forceDelete) {
           return {
-            error: 'Cannot delete a shift currently assigned to active/expired students. Disable it instead.',
+            error: `This shift has ${assignedUsers.length} assigned student(s). Confirm forced delete to unassign them and remove the shift.`,
             status: 409 as const,
           };
         }
@@ -3803,8 +3910,19 @@ export async function handleApiRequest(
         if (db.shifts.length === before) {
           return { error: 'Shift not found.', status: 404 as const };
         }
+        let unassignedCount = 0;
+        if (forceDelete) {
+          for (const u of db.users) {
+            if (u.role === 'student' && u.shiftId === shiftId) {
+              u.shiftId = null;
+              u.seatNumber = null;
+              if (!u.deletedAt) unassignedCount += 1;
+            }
+          }
+          db.attendance = db.attendance.filter((a) => a.shiftId !== shiftId);
+        }
         db.seatLocks = db.seatLocks.filter((l) => l.shiftId !== shiftId);
-        return { status: 200 as const, ok: true };
+        return { status: 200 as const, ok: true, unassignedCount };
       });
       if ('error' in out) return jsonResponse({ error: out.error }, out.status);
       backend.onBroadcast?.('shifts_updated');
@@ -3952,7 +4070,7 @@ export async function handleApiRequest(
     const body = await readJsonBody<{
       studentId: string;
       shiftId: ShiftId;
-      planDuration: 1 | 2 | 3;
+      planDuration: number;
       seatNumber: number;
       amount?: number;
       totalFee?: number;

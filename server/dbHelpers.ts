@@ -45,15 +45,11 @@ export function getIstMonthKey(d: Date = new Date()): string {
   return getIstDate(d).slice(0, 7);
 }
 
+export const DELETED_STUDENT_RETENTION_DAYS = 10;
+
 export function addMonthsIsoDate(startIsoDate: string, months: number): string {
-  const [y, m, d] = startIsoDate.split('-').map(Number);
-  const targetZeroMonth = m - 1 + months;
-  const targetYear = y + Math.floor(targetZeroMonth / 12);
-  const targetMonth = ((targetZeroMonth % 12) + 12) % 12;
-  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
-  const clampedDay = Math.min(d, maxDay);
-  const dt = new Date(Date.UTC(targetYear, targetMonth, clampedDay));
-  return dt.toISOString().slice(0, 10);
+  // Strictly 30 days per month (1 Mo = 30d, 2 Mo = 60d, 3 Mo = 90d) regardless of calendar month length
+  return addDaysIsoDate(startIsoDate, Math.round(months * 30));
 }
 
 export function addDaysIsoDate(isoDate: string, days: number): string {
@@ -194,17 +190,23 @@ export function defaultShifts(): Shift[] {
   ];
 }
 
-export function normalizePlanDuration(val: unknown): 1 | 2 | 3 {
-  const num = Number(val);
-  if (num === 2) return 2;
-  if (num === 3) return 3;
-  return 1;
+export function normalizePlanDuration(val: unknown): number {
+  const num = Math.round(Number(val));
+  if (!Number.isFinite(num) || num < 1) return 1;
+  return Math.min(num, 120);
 }
 
-export function calculateShiftFee(shift: Shift, duration: 1 | 2 | 3): number {
-  if (duration === 1) return shift.fee1Month;
-  if (duration === 2) return shift.fee2Month ?? shift.fee1Month * 2;
-  return shift.fee3Month ?? shift.fee1Month * 3;
+export function calculateShiftFee(shift: Shift, duration: number): number {
+  const months = Math.max(1, Math.round(duration || 1));
+  const f1 = shift.fee1Month;
+  const f2 = shift.fee2Month ?? f1 * 2;
+  const f3 = shift.fee3Month ?? f1 * 3;
+  if (months === 1) return f1;
+  if (months === 2) return f2;
+  if (months === 3) return f3;
+  const bundles = Math.floor(months / 3);
+  const rem = months % 3;
+  return bundles * f3 + (rem === 2 ? f2 : rem === 1 ? f1 : 0);
 }
 
 export function formatSeatCode(seatNumber: number): string {
@@ -1006,7 +1008,33 @@ export function refreshExpiredMemberships(db: DatabaseState): boolean {
     }
   }
 
+  if (pruneExpiredDeletedStudents(db)) {
+    changed = true;
+  }
+
   return changed;
+}
+
+export function pruneExpiredDeletedStudents(db: DatabaseState): boolean {
+  const cutoffMs = Date.now() - DELETED_STUDENT_RETENTION_DAYS * 86400000;
+  const expiredIds = new Set<string>();
+
+  for (const user of db.users) {
+    if (user.role !== 'student' || !user.deletedAt) continue;
+    const deletedMs = Date.parse(user.deletedAt);
+    if (Number.isFinite(deletedMs) && deletedMs <= cutoffMs) {
+      expiredIds.add(user.id);
+    }
+  }
+
+  if (expiredIds.size === 0) return false;
+
+  db.users = db.users.filter((u) => !expiredIds.has(u.id));
+  db.sessions = db.sessions.filter((s) => !expiredIds.has(s.userId));
+  db.attendance = db.attendance.filter((a) => !expiredIds.has(a.studentId));
+  db.registrationRequests = db.registrationRequests.filter((r) => !expiredIds.has(r.studentId));
+  db.passwordRequests = db.passwordRequests.filter((p) => !expiredIds.has(p.studentId));
+  return true;
 }
 
 export function pruneExpiredAnnouncements(db: DatabaseState): boolean {

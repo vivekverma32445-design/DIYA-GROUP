@@ -106,7 +106,12 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
   const [shiftId, setShiftId] = useState<ShiftId>(
     (draft?.shiftId as ShiftId | undefined) || existingUser?.shiftId || shifts[0]?.id || 'shift_1'
   );
-  const [planDuration, setPlanDuration] = useState<1 | 2 | 3>(draft?.planDuration ?? 1);
+  const [planDuration, setPlanDuration] = useState<number>(
+    Math.max(1, Math.round(Number(draft?.planDuration) || 1))
+  );
+  const [customDurationOpen, setCustomDurationOpen] = useState<boolean>(
+    Boolean(draft?.planDuration && ![1, 2, 3, 6, 12].includes(Number(draft.planDuration)))
+  );
   const [selectedSeat, setSelectedSeat] = useState<number | null>(draft?.selectedSeat ?? null);
 
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'CASH'>(draft?.paymentMethod ?? 'UPI');
@@ -147,6 +152,8 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
   const fee1Mo = calculateShiftFee(activeShift, 1);
   const fee2Mo = calculateShiftFee(activeShift, 2);
   const fee3Mo = calculateShiftFee(activeShift, 3);
+  const fee6Mo = calculateShiftFee(activeShift, 6);
+  const fee12Mo = calculateShiftFee(activeShift, 12);
   const feeAmount = calculateShiftFee(activeShift, planDuration);
 
   const prevGenderShiftRef = useRef({ gender, shiftId });
@@ -950,44 +957,92 @@ export const QrRegistrationForm: React.FC<QrRegistrationFormProps> = ({
               })}
             </div>
 
-            {/* Duration Toggle: 1 Month / 2 Months / 3 Months */}
+            {/* Duration Selector: Presets + Custom Months (No 3-month cap) */}
             <div className="mt-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-              <div className="grid grid-cols-3 gap-2 flex-1">
-                {(
-                  [
-                    { months: 1 as const, label: '1 Month', price: fee1Mo },
-                    { months: 2 as const, label: '2 Months', price: fee2Mo },
-                    { months: 3 as const, label: '3 Months', price: fee3Mo },
-                  ] as const
-                ).map((opt) => {
-                  const active = planDuration === opt.months;
-                  return (
-                    <button
-                      key={opt.months}
-                      type="button"
-                      onClick={() => setPlanDuration(opt.months)}
-                      className={`px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer text-center ${
-                        active
-                          ? 'bg-[#0B4F28] text-white shadow-xs'
-                          : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-[#0B4F28]/40'
-                      }`}
-                    >
-                      <span className="block">{opt.label}</span>
-                      <span
-                        className={`font-mono-num text-sm font-extrabold block mt-0.5 ${
-                          active ? 'text-emerald-200' : 'text-[#0B4F28] dark:text-emerald-400'
+              <div className="flex-1 space-y-2.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {[
+                    { months: 1, label: '1 Mo', price: fee1Mo },
+                    { months: 2, label: '2 Mo', price: fee2Mo },
+                    { months: 3, label: '3 Mo', price: fee3Mo },
+                    { months: 6, label: '6 Mo', price: fee6Mo },
+                    { months: 12, label: '12 Mo', price: fee12Mo },
+                  ].map((opt) => {
+                    const active = !customDurationOpen && planDuration === opt.months;
+                    return (
+                      <button
+                        key={opt.months}
+                        type="button"
+                        onClick={() => {
+                          setCustomDurationOpen(false);
+                          setPlanDuration(opt.months);
+                        }}
+                        className={`px-2 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer text-center ${
+                          active
+                            ? 'bg-[#0B4F28] text-white shadow-xs'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-[#0B4F28]/40'
                         }`}
                       >
-                        ₹{opt.price.toLocaleString('en-IN')}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="block">{opt.label}</span>
+                        <span
+                          className={`font-mono-num text-[11px] font-extrabold block mt-0.5 ${
+                            active ? 'text-emerald-200' : 'text-[#0B4F28] dark:text-emerald-400'
+                          }`}
+                        >
+                          ₹{opt.price.toLocaleString('en-IN')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setCustomDurationOpen(true)}
+                    className={`px-2 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer text-center ${
+                      customDurationOpen
+                        ? 'bg-[#0B4F28] text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-900 border border-dashed border-[#0B4F28]/50 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#EAF7EF]'
+                    }`}
+                  >
+                    <span className="block">Custom</span>
+                    <span
+                      className={`text-[10px] font-semibold block mt-0.5 ${
+                        customDurationOpen ? 'text-emerald-200' : 'opacity-80'
+                      }`}
+                    >
+                      Any Mo
+                    </span>
+                  </button>
+                </div>
+
+                {customDurationOpen && (
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                      Enter Months:
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      step={1}
+                      value={planDuration}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        if (Number.isFinite(raw)) {
+                          setPlanDuration(Math.max(1, Math.min(120, raw)));
+                        }
+                      }}
+                      className="w-24 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-[#0B4F28]/50 text-sm font-mono-num font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#0B4F28]"
+                    />
+                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Month{planDuration > 1 ? 's' : ''} ({planDuration * 30} days validity)
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="text-left lg:text-right shrink-0 lg:pl-4 lg:border-l border-slate-200 dark:border-slate-700">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Payable Fee ({planDuration} Month{planDuration > 1 ? 's' : ''})
+                  Payable Fee ({planDuration} Month{planDuration > 1 ? 's' : ''} · {planDuration * 30}d)
                 </p>
                 <p className="font-mono-num text-2xl font-extrabold text-[#0B4F28] dark:text-emerald-400">
                   ₹{feeAmount.toLocaleString('en-IN')}

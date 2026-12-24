@@ -68,6 +68,7 @@ import {
   isAdminReservedSeat,
   isBoysPublicSeat,
   isGirlsPublicSeat,
+  PLAN_DURATION_PRESETS,
   subscribeLiveSync,
 } from '../lib/api';
 import {
@@ -89,6 +90,8 @@ import type {
   Shift,
   ShiftId,
 } from '../types';
+import { AdminEmailResetPanel } from './AdminEmailResetPanel';
+import { AdminPanelSwitcher, type UnifiedAdminPanelId } from './AdminPanelSwitcher';
 import { BrandLogo } from './BrandLogo';
 import { CustomSelect } from './CustomSelect';
 import {
@@ -142,19 +145,23 @@ interface AdminOverviewPayload {
 interface AdminConsoleProps {
   initialSettings: LibrarySettings;
   initialShifts: Shift[];
+  sacLogoUrl?: string | null;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onLogout: () => void;
   onSwitchToWelcome: () => void;
+  onSwitchAdminPanel?: (panel: UnifiedAdminPanelId) => void;
 }
 
 export const AdminConsole: React.FC<AdminConsoleProps> = ({
   initialSettings,
   initialShifts,
+  sacLogoUrl,
   theme,
   onToggleTheme,
   onLogout,
   onSwitchToWelcome,
+  onSwitchAdminPanel,
 }) => {
   const [tab, setTab] = useState<AdminTab>(() => getSavedAdminTab());
   const [data, setData] = useState<AdminOverviewPayload | null>(null);
@@ -169,6 +176,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [declineReason, setDeclineReason] = useState('');
   const [processingRegId, setProcessingRegId] = useState<string | null>(null);
   const [downloadingRegId, setDownloadingRegId] = useState<string | null>(null);
+  const [deleteRegTarget, setDeleteRegTarget] = useState<RegistrationRequest | null>(null);
+  const [deletingRegId, setDeletingRegId] = useState<string | null>(null);
+  const [deleteShiftTarget, setDeleteShiftTarget] = useState<{
+    shift: Shift;
+    assignedCount: number;
+  } | null>(null);
+  const [deletingShiftId, setDeletingShiftId] = useState<string | null>(null);
 
   // Passwords Tab
   const [pwdFilter, setPwdFilter] = useState<'PENDING' | 'ALL' | 'APPROVED' | 'REJECTED'>('PENDING');
@@ -222,7 +236,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     address: '',
     password: '',
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
-    planDuration: 1 as 1 | 2 | 3,
+    planDuration: 1 as number,
     seatNumber: 41,
     paymentMethod: 'CASH' as 'CASH' | 'UPI',
     paymentDate: getTodayIstDate(),
@@ -260,7 +274,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     aadhaarNumber: '',
     photoUrl: '',
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
-    planDuration: 1 as 1 | 2 | 3,
+    planDuration: 1 as number,
     seatNumber: 13,
     amount: initialShifts[0]?.fee1Month || 500,
     method: 'CASH' as 'CASH' | 'UPI',
@@ -313,7 +327,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [cashForm, setCashForm] = useState({
     studentId: '',
     shiftId: (initialShifts[0]?.id || 'shift_1') as ShiftId,
-    planDuration: 1 as 1 | 2 | 3,
+    planDuration: 1 as number,
     seatNumber: 41,
     totalFee: initialShifts[0]?.fee1Month || 500,
     amount: initialShifts[0]?.fee1Month || 500,
@@ -346,7 +360,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [worksheetInitialPeriod, setWorksheetInitialPeriod] = useState<string>('ALL');
   const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
   const [adminPassModal, setAdminPassModal] = useState(false);
-  const [adminPassMode, setAdminPassMode] = useState<'change' | 'masterKey'>('change');
+  const [adminPassMode, setAdminPassMode] = useState<'change' | 'email'>('change');
   const [adminPassForm, setAdminPassForm] = useState({
     cur: '',
     masterKey: '',
@@ -492,7 +506,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       aadhaarNumber: st?.aadhaarNumber ? formatAadhaarNumberInput(st.aadhaarNumber) : '',
       photoUrl: st?.photoUrl || '',
       shiftId: sh?.id || 'shift_1',
-      planDuration: 1 as 1 | 2 | 3,
+      planDuration: 1 as number,
       seatNumber: opts?.seatNumber ?? 13,
       amount: calculateShiftFee(sh, 1),
       method: 'CASH' as 'CASH' | 'UPI',
@@ -742,7 +756,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         studentLoginId:
           res.credentials?.studentLoginId || res.student.studentLoginId || res.student.id,
         mobile: res.credentials?.mobile || res.student.mobile,
-        password: res.credentials?.password || newSt.password || 'Student@123',
+        password: res.credentials?.password || newSt.password || '—',
         seatNumber: res.student.seatNumber,
         payment: res.payment || null,
       });
@@ -1248,6 +1262,16 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Unified 3-Panel Switcher (Library · SAC · Cyber Cafe) */}
+        {onSwitchAdminPanel && (
+          <AdminPanelSwitcher
+            activePanel="library"
+            onSelectPanel={onSwitchAdminPanel}
+            libraryLogoUrl={settings.customLogoUrl}
+            sacLogoUrl={sacLogoUrl}
+          />
+        )}
 
         {/* Single-Line Horizontal Tab Bar (Digital Library Admin) */}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 border-t border-slate-100 dark:border-slate-800 overflow-x-auto no-scrollbar">
@@ -2150,6 +2174,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           </button>
                         </div>
                       )}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          disabled={deletingRegId === reg.id}
+                          onClick={() => setDeleteRegTarget(reg)}
+                          className="py-2 px-3 rounded-xl border border-red-200 dark:border-red-900/70 text-[#D92D20] hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete Record
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -2947,25 +2983,25 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-slate-500 truncate">{st.email || 'Registered Student'}</span>
-                      <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-500 truncate min-w-0">{st.email || 'Registered Student'}</span>
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto sm:justify-end">
                         <a
                           href={reminderUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap"
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                           Seat Reminder
                         </a>
                         {(st.seatNumber == null || st.membershipStatus !== 'ACTIVE') && (
                           <button
                             type="button"
                             onClick={() => openAllotOfflineModal({ student: st })}
-                            className="px-3 py-1.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
                           >
-                            <Armchair className="w-3.5 h-3.5" />
+                            <Armchair className="w-3.5 h-3.5 shrink-0" />
                             Allot Seat
                           </button>
                         )}
@@ -2979,21 +3015,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setReceiptPayment(latestPay)}
-                                className="px-3 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-[#D5EFE0] cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-xl bg-[#EAF7EF] dark:bg-emerald-950/60 text-[#0B4F28] dark:text-emerald-300 font-bold inline-flex items-center gap-1 hover:bg-[#D5EFE0] whitespace-nowrap cursor-pointer"
                               >
-                                <Receipt className="w-3.5 h-3.5" />
+                                <Receipt className="w-3.5 h-3.5 shrink-0" />
                                 Receipt
                               </button>
                               <button
                                 type="button"
                                 disabled={sendingReceiptId === latestPay.id}
                                 onClick={() => void handleSendReceiptPdfWhatsApp(latestPay, st.photoUrl)}
-                                className="px-3 py-1.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                                className="px-2.5 py-1.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-60"
                               >
                                 {sendingReceiptId === latestPay.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                                 ) : (
-                                  <Download className="w-3.5 h-3.5" />
+                                  <Download className="w-3.5 h-3.5 shrink-0" />
                                 )}
                                 {sendingReceiptId === latestPay.id ? 'PDF...' : 'Send PDF'}
                               </button>
@@ -3007,10 +3043,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             setDeleteBackupDone(false);
                             setDeleteConfirmed(false);
                           }}
-                          className="px-3 py-1.5 rounded-xl border border-red-200 text-[#D92D20] font-bold inline-flex items-center gap-1 hover:bg-red-50 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-xl border border-red-200 dark:border-red-900/70 text-[#D92D20] font-bold inline-flex items-center gap-1 hover:bg-red-50 dark:hover:bg-red-950/40 whitespace-nowrap cursor-pointer"
+                          title="Delete Student"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete Student
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          Delete
                         </button>
                       </div>
                     </div>
@@ -3179,20 +3216,17 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         >
                           <Power className="w-4 h-4" />
                         </button>
-                        {shiftStudentsCount === 0 && shifts.length > 1 && (
+                        {shifts.length > 1 && (
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                await apiRequest(`/api/admin/shifts/${sh.id}`, { method: 'DELETE' });
-                                showToast('ok', `Deleted unused shift ${sh.name}.`);
-                                await loadOverview();
-                              } catch (err) {
-                                showToast('err', err instanceof Error ? err.message : 'Could not delete shift.');
-                              }
-                            }}
-                            className="p-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#D92D20] cursor-pointer"
-                            title="Delete Unused Shift"
+                            onClick={() =>
+                              setDeleteShiftTarget({
+                                shift: sh,
+                                assignedCount: shiftStudentsCount,
+                              })
+                            }
+                            className="p-2 rounded-xl bg-red-50 dark:bg-red-950/40 text-[#D92D20] hover:bg-red-100 dark:hover:bg-red-900/50 cursor-pointer"
+                            title={`Delete ${sh.name}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -3393,7 +3427,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         label: 'All Months (Complete Archive)',
                         sublabel: `₹${monthlyRevenueArchive.allSummary.totalAmount.toLocaleString('en-IN')} · ${monthlyRevenueArchive.allSummary.totalRecords} record${monthlyRevenueArchive.allSummary.totalRecords === 1 ? '' : 's'}`,
                       },
-                      ...monthlyRevenueArchive.months.map((m) => ({
+                      ...monthlyRevenueArchive.monthsWithRecords.map((m) => ({
                         value: m.key,
                         label:
                           m.key === monthlyRevenueArchive.currentKey
@@ -3401,11 +3435,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                             : m.key === monthlyRevenueArchive.previousKey
                             ? `${m.label} (Previous Month)`
                             : m.label,
-                        sublabel:
-                          m.totalRecords > 0
-                            ? `₹${m.totalAmount.toLocaleString('en-IN')} · Cash ₹${m.cashAmount.toLocaleString('en-IN')} · UPI ₹${m.upiAmount.toLocaleString('en-IN')} · ${m.totalRecords} rec`
-                            : '₹0 · No payments recorded',
-                        badge: m.totalRecords > 0 ? `₹${m.totalAmount.toLocaleString('en-IN')}` : undefined,
+                        sublabel: `₹${m.totalAmount.toLocaleString('en-IN')} · Cash ₹${m.cashAmount.toLocaleString('en-IN')} · UPI ₹${m.upiAmount.toLocaleString('en-IN')} · ${m.totalRecords} rec`,
+                        badge: `₹${m.totalAmount.toLocaleString('en-IN')}`,
                       })),
                     ]}
                   />
@@ -4472,33 +4503,74 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     }))}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <CustomSelect
-                  title="Select Plan Duration"
-                  value={String(newSt.planDuration)}
-                  onChange={(val) => {
-                    const dur = Number(val) as 1 | 2 | 3;
-                    setNewSt({
-                      ...newSt,
-                      planDuration: dur,
-                      amount: calculateShiftFee(selShift, dur),
-                    });
-                  }}
-                  options={[
-                    { value: '1', label: '1 Month' },
-                    { value: '2', label: '2 Months' },
-                    { value: '3', label: '3 Months' },
-                  ]}
-                />
-                <CustomSelect
-                  title="Select Payment Method"
-                  value={newSt.paymentMethod}
-                  onChange={(val) => setNewSt({ ...newSt, paymentMethod: val as 'CASH' | 'UPI' })}
-                  options={[
-                    { value: 'CASH', label: 'Cash Paid' },
-                    { value: 'UPI', label: 'UPI Paid' },
-                  ]}
-                />
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <CustomSelect
+                    title="Select Plan Duration"
+                    searchable
+                    searchPlaceholder="Search months..."
+                    value={String(newSt.planDuration)}
+                    onChange={(val) => {
+                      const dur = val === 'CUSTOM' ? Math.max(1, newSt.planDuration || 4) : Math.max(1, Number(val) || 1);
+                      setNewSt({
+                        ...newSt,
+                        planDuration: dur,
+                        amount: calculateShiftFee(selShift, dur),
+                      });
+                    }}
+                    options={[
+                      ...PLAN_DURATION_PRESETS.map((m) => ({
+                        value: String(m),
+                        label: `${m} Month${m > 1 ? 's' : ''}`,
+                        sublabel: `${m * 30} days validity`,
+                      })),
+                      ...(PLAN_DURATION_PRESETS.includes(newSt.planDuration as (typeof PLAN_DURATION_PRESETS)[number])
+                        ? []
+                        : [
+                            {
+                              value: String(newSt.planDuration),
+                              label: `${newSt.planDuration} Month${newSt.planDuration > 1 ? 's' : ''} (Custom)`,
+                              sublabel: `${newSt.planDuration * 30} days validity`,
+                            },
+                          ]),
+                    ]}
+                  />
+                  <CustomSelect
+                    title="Select Payment Method"
+                    value={newSt.paymentMethod}
+                    onChange={(val) => setNewSt({ ...newSt, paymentMethod: val as 'CASH' | 'UPI' })}
+                    options={[
+                      { value: 'CASH', label: 'Cash Paid' },
+                      { value: 'UPI', label: 'UPI Paid' },
+                    ]}
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    Custom Months:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    step={1}
+                    value={newSt.planDuration}
+                    onChange={(e) => {
+                      const raw = parseInt(e.target.value, 10);
+                      if (!Number.isFinite(raw)) return;
+                      const dur = Math.max(1, Math.min(120, raw));
+                      setNewSt({
+                        ...newSt,
+                        planDuration: dur,
+                        amount: calculateShiftFee(selShift, dur),
+                      });
+                    }}
+                    className="w-20 px-2.5 py-1.5 rounded-lg bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-mono-num font-bold"
+                  />
+                  <span className="text-[11px] text-slate-500">
+                    ({newSt.planDuration * 30} days validity)
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -4880,13 +4952,12 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               const openAdminSeats = allotShiftSeats.filter(
                 (s) => isAdminReservedSeat(s.seatNumber) && s.status === 'OPEN'
               );
-              const openGenderSeats = allotShiftSeats.filter(
-                (s) =>
-                  s.status === 'OPEN' &&
-                  (activeGender === 'Female'
-                    ? isGirlsPublicSeat(s.seatNumber)
-                    : isBoysPublicSeat(s.seatNumber))
+              const genderSectionSeats = allotShiftSeats.filter((s) =>
+                activeGender === 'Female'
+                  ? isGirlsPublicSeat(s.seatNumber)
+                  : isBoysPublicSeat(s.seatNumber)
               );
+              const openGenderSeats = genderSectionSeats.filter((s) => s.status === 'OPEN');
               const selectedSeatObj = allotShiftSeats.find(
                 (s) => s.seatNumber === allotForm.seatNumber
               );
@@ -5259,13 +5330,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                         }))}
                       />
                     </div>
-                    <div>
+                    <div className="space-y-1.5">
                       <label className="block text-xs font-semibold mb-1">Months *</label>
                       <CustomSelect
                         title="Select Plan Duration"
+                        searchable
+                        searchPlaceholder="Search months..."
                         value={String(allotForm.planDuration)}
                         onChange={(val) => {
-                          const dur = Number(val) as 1 | 2 | 3;
+                          const dur = Math.max(1, Number(val) || 1);
                           const sh = shifts.find((s) => s.id === allotForm.shiftId);
                           setAllotForm({
                             ...allotForm,
@@ -5274,11 +5347,47 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           });
                         }}
                         options={[
-                          { value: '1', label: '1 Month' },
-                          { value: '2', label: '2 Months' },
-                          { value: '3', label: '3 Months' },
+                          ...PLAN_DURATION_PRESETS.map((m) => ({
+                            value: String(m),
+                            label: `${m} Month${m > 1 ? 's' : ''}`,
+                            sublabel: `${m * 30} days validity`,
+                          })),
+                          ...(PLAN_DURATION_PRESETS.includes(allotForm.planDuration as (typeof PLAN_DURATION_PRESETS)[number])
+                            ? []
+                            : [
+                                {
+                                  value: String(allotForm.planDuration),
+                                  label: `${allotForm.planDuration} Month${allotForm.planDuration > 1 ? 's' : ''} (Custom)`,
+                                  sublabel: `${allotForm.planDuration * 30} days validity`,
+                                },
+                              ]),
                         ]}
                       />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={120}
+                          step={1}
+                          aria-label="Custom months"
+                          value={allotForm.planDuration}
+                          onChange={(e) => {
+                            const raw = parseInt(e.target.value, 10);
+                            if (!Number.isFinite(raw)) return;
+                            const dur = Math.max(1, Math.min(120, raw));
+                            const sh = shifts.find((s) => s.id === allotForm.shiftId);
+                            setAllotForm({
+                              ...allotForm,
+                              planDuration: dur,
+                              amount: calculateShiftFee(sh, dur),
+                            });
+                          }}
+                          className="w-16 px-2 py-1 rounded-lg bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-mono-num font-bold"
+                        />
+                        <span className="text-[10px] text-slate-500">
+                          Custom ({allotForm.planDuration * 30}d)
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -5360,6 +5469,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </p>
                     )}
 
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#16A34A]" />
+                        Open
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626]" />
+                        Booked
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                        Admin Reserved
+                      </span>
+                    </div>
+
                     <div>
                       <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400 mb-1.5">
                         Admin Reserved Seats (S13–S22 &amp; S37–S40) · {openAdminSeats.length} open
@@ -5370,6 +5494,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                           .map((s) => {
                             const selected = allotForm.seatNumber === s.seatNumber;
                             const isOpen = s.status === 'OPEN';
+                            const isBooked = s.status === 'BOOKED';
                             return (
                               <button
                                 key={s.seatNumber}
@@ -5378,12 +5503,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                                 onClick={() =>
                                   setAllotForm({ ...allotForm, seatNumber: s.seatNumber })
                                 }
+                                title={
+                                  isBooked
+                                    ? `${formatSeatCode(s.seatNumber)} — Booked${s.occupantName ? ` (${s.occupantName})` : ''}`
+                                    : isOpen
+                                    ? `${formatSeatCode(s.seatNumber)} — Available`
+                                    : `${formatSeatCode(s.seatNumber)} — ${s.status}`
+                                }
                                 className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border transition-colors ${
                                   selected
                                     ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
+                                    : isBooked
+                                    ? 'bg-[#DC2626] border-[#B91C1C] text-white cursor-not-allowed'
                                     : isOpen
                                     ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer'
-                                    : 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400 cursor-not-allowed line-through'
+                                    : 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400 cursor-not-allowed'
                                 }`}
                               >
                                 {formatSeatCode(s.seatNumber)}
@@ -5393,28 +5527,42 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       </div>
                     </div>
 
-                    {openGenderSeats.length > 0 && (
+                    {genderSectionSeats.length > 0 && (
                       <div>
                         <p className="text-[11px] font-bold text-[#0B4F28] dark:text-emerald-400 mb-1.5">
                           {activeGender === 'Female'
-                            ? 'Open Girls Section Seats (S1–S12, S23–S36)'
-                            : 'Open Boys Section Seats (S41–S80)'}{' '}
+                            ? 'Girls Section Seats (S1–S12, S23–S36)'
+                            : 'Boys Section Seats (S41–S80)'}{' '}
                           · {openGenderSeats.length} open
                         </p>
-                        <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                          {openGenderSeats.map((s) => {
+                        <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                          {genderSectionSeats.map((s) => {
                             const selected = allotForm.seatNumber === s.seatNumber;
+                            const isOpen = s.status === 'OPEN';
+                            const isBooked = s.status === 'BOOKED';
                             return (
                               <button
                                 key={s.seatNumber}
                                 type="button"
+                                disabled={!isOpen}
                                 onClick={() =>
                                   setAllotForm({ ...allotForm, seatNumber: s.seatNumber })
                                 }
-                                className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border transition-colors cursor-pointer ${
+                                title={
+                                  isBooked
+                                    ? `${formatSeatCode(s.seatNumber)} — Booked${s.occupantName ? ` (${s.occupantName})` : ''}`
+                                    : isOpen
+                                    ? `${formatSeatCode(s.seatNumber)} — Available`
+                                    : `${formatSeatCode(s.seatNumber)} — ${s.status}`
+                                }
+                                className={`px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border transition-colors ${
                                   selected
                                     ? 'bg-[#0B4F28] border-[#0B4F28] text-white'
-                                    : 'bg-[#F1FBF4] dark:bg-emerald-950/30 border-[#86EFAC] dark:border-emerald-800 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#DCFCE7]'
+                                    : isBooked
+                                    ? 'bg-[#DC2626] border-[#B91C1C] text-white cursor-not-allowed'
+                                    : isOpen
+                                    ? 'bg-[#F1FBF4] dark:bg-emerald-950/30 border-[#86EFAC] dark:border-emerald-800 text-[#0B4F28] dark:text-emerald-300 hover:bg-[#DCFCE7] cursor-pointer'
+                                    : 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-400 cursor-not-allowed'
                                 }`}
                               >
                                 {formatSeatCode(s.seatNumber)}
@@ -5563,26 +5711,68 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     sublabel: `${s.startTime} – ${s.endTime}`,
                   }))}
                 />
-                <CustomSelect
-                  title="Select Plan Duration"
-                  value={String(cashForm.planDuration)}
-                  onChange={(val) => {
-                    const dur = Number(val) as 1 | 2 | 3;
-                    const sh = shifts.find((s) => s.id === cashForm.shiftId);
-                    const fee = calculateShiftFee(sh, dur);
-                    setCashForm({
-                      ...cashForm,
-                      planDuration: dur,
-                      totalFee: fee,
-                      amount: fee,
-                    });
-                  }}
-                  options={[
-                    { value: '1', label: '1 Month' },
-                    { value: '2', label: '2 Months' },
-                    { value: '3', label: '3 Months' },
-                  ]}
-                />
+                <div className="space-y-1.5">
+                  <CustomSelect
+                    title="Select Plan Duration"
+                    searchable
+                    searchPlaceholder="Search months..."
+                    value={String(cashForm.planDuration)}
+                    onChange={(val) => {
+                      const dur = Math.max(1, Number(val) || 1);
+                      const sh = shifts.find((s) => s.id === cashForm.shiftId);
+                      const fee = calculateShiftFee(sh, dur);
+                      setCashForm({
+                        ...cashForm,
+                        planDuration: dur,
+                        totalFee: fee,
+                        amount: fee,
+                      });
+                    }}
+                    options={[
+                      ...PLAN_DURATION_PRESETS.map((m) => ({
+                        value: String(m),
+                        label: `${m} Month${m > 1 ? 's' : ''}`,
+                        sublabel: `${m * 30} days validity`,
+                      })),
+                      ...(PLAN_DURATION_PRESETS.includes(cashForm.planDuration as (typeof PLAN_DURATION_PRESETS)[number])
+                        ? []
+                        : [
+                            {
+                              value: String(cashForm.planDuration),
+                              label: `${cashForm.planDuration} Month${cashForm.planDuration > 1 ? 's' : ''} (Custom)`,
+                              sublabel: `${cashForm.planDuration * 30} days validity`,
+                            },
+                          ]),
+                    ]}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      step={1}
+                      aria-label="Custom months"
+                      value={cashForm.planDuration}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value, 10);
+                        if (!Number.isFinite(raw)) return;
+                        const dur = Math.max(1, Math.min(120, raw));
+                        const sh = shifts.find((s) => s.id === cashForm.shiftId);
+                        const fee = calculateShiftFee(sh, dur);
+                        setCashForm({
+                          ...cashForm,
+                          planDuration: dur,
+                          totalFee: fee,
+                          amount: fee,
+                        });
+                      }}
+                      className="w-16 px-2 py-1 rounded-lg bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-mono-num font-bold"
+                    />
+                    <span className="text-[10px] text-slate-500">
+                      Custom ({cashForm.planDuration * 30}d)
+                    </span>
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -6709,60 +6899,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
       )}
 
       {adminPassModal && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setAdminPassErr('');
-              if (adminPassForm.next.length < 6) {
-                setAdminPassErr('New password must be at least 6 characters.');
-                return;
-              }
-              if (adminPassForm.next !== adminPassForm.confirm) {
-                setAdminPassErr('New password and Confirm password do not match.');
-                return;
-              }
-              setAdminPassSaving(true);
-              try {
-                if (adminPassMode === 'masterKey') {
-                  if (!adminPassForm.masterKey.trim()) {
-                    setAdminPassErr('Please enter your Administrator Master Key.');
-                    setAdminPassSaving(false);
-                    return;
-                  }
-                  await apiRequest('/api/auth/library-admin/forgot-password', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                      masterKey: adminPassForm.masterKey.trim(),
-                      newPassword: adminPassForm.next,
-                      confirmPassword: adminPassForm.confirm,
-                    }),
-                  });
-                  setAdminPassModal(false);
-                  setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
-                  showToast('ok', 'Library Admin password reset via Master Key! Please sign in again with your new password.');
-                  onLogout();
-                  return;
-                }
-
-                await apiRequest('/api/admin/change-password', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    currentPassword: adminPassForm.cur,
-                    newPassword: adminPassForm.next,
-                  }),
-                });
-                setAdminPassModal(false);
-                setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
-                showToast('ok', 'Library Admin password updated successfully!');
-              } catch (err) {
-                setAdminPassErr(err instanceof Error ? err.message : 'Failed to update password.');
-              } finally {
-                setAdminPassSaving(false);
-              }
-            }}
-            className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop"
-          >
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800 animate-modal-pop">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-lg font-extrabold flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-[#0B4F28] dark:text-emerald-400" />
@@ -6780,7 +6918,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               </button>
             </div>
 
-            {/* Mode Toggle: Current Password vs Master Key */}
+            {/* Mode Toggle: Current Password vs Fixed Admin Gmail */}
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
               <button
                 type="button"
@@ -6799,111 +6937,135 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setAdminPassMode('masterKey');
+                  setAdminPassMode('email');
                   setAdminPassErr('');
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  adminPassMode === 'masterKey'
+                  adminPassMode === 'email'
                     ? 'bg-white dark:bg-slate-900 text-[#0B4F28] dark:text-emerald-400 shadow-xs'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                Reset via Master Key
+                Reset via Admin Gmail
               </button>
             </div>
 
-            <div className="space-y-3">
-              {adminPassMode === 'change' ? (
-                <div className="relative">
-                  <input
-                    type={showAdminPass ? 'text' : 'password'}
-                    required
-                    placeholder="Current Password"
-                    value={adminPassForm.cur}
-                    onChange={(e) => setAdminPassForm({ ...adminPassForm, cur: e.target.value })}
-                    className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAdminPass((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    aria-label="Toggle password visibility"
-                  >
-                    {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              ) : (
-                <div className="relative">
-                  <input
-                    type={showAdminPass ? 'text' : 'password'}
-                    required
-                    autoComplete="off"
-                    placeholder="Enter Administrator Master Key"
-                    value={adminPassForm.masterKey}
-                    onChange={(e) => setAdminPassForm({ ...adminPassForm, masterKey: e.target.value })}
-                    className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAdminPass((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    aria-label="Toggle master key visibility"
-                  >
-                    {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              )}
-
-              <input
-                type={showAdminPass ? 'text' : 'password'}
-                required
-                minLength={6}
-                autoComplete="new-password"
-                placeholder="New Password (min 6 chars)"
-                value={adminPassForm.next}
-                onChange={(e) => setAdminPassForm({ ...adminPassForm, next: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-              />
-
-              <input
-                type={showAdminPass ? 'text' : 'password'}
-                required
-                minLength={6}
-                autoComplete="new-password"
-                placeholder="Confirm New Password"
-                value={adminPassForm.confirm}
-                onChange={(e) => setAdminPassForm({ ...adminPassForm, confirm: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-              />
-            </div>
-
-            {adminPassErr && (
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
-                {adminPassErr}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
+            {adminPassMode === 'email' ? (
+              <AdminEmailResetPanel
+                panel="library"
+                submitLabel="Reset Password"
+                onSuccess={(msg) => {
                   setAdminPassModal(false);
-                  setAdminPassErr('');
+                  setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
+                  showToast('ok', msg);
+                  onLogout();
                 }}
-                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+              />
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setAdminPassErr('');
+                  if (adminPassForm.next.length < 6) {
+                    setAdminPassErr('New password must be at least 6 characters.');
+                    return;
+                  }
+                  if (adminPassForm.next !== adminPassForm.confirm) {
+                    setAdminPassErr('New password and Confirm password do not match.');
+                    return;
+                  }
+                  setAdminPassSaving(true);
+                  try {
+                    await apiRequest('/api/admin/change-password', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        currentPassword: adminPassForm.cur,
+                        newPassword: adminPassForm.next,
+                      }),
+                    });
+                    setAdminPassModal(false);
+                    setAdminPassForm({ cur: '', masterKey: '', next: '', confirm: '' });
+                    showToast('ok', 'Library Admin password updated successfully!');
+                  } catch (err) {
+                    setAdminPassErr(err instanceof Error ? err.message : 'Failed to update password.');
+                  } finally {
+                    setAdminPassSaving(false);
+                  }
+                }}
+                className="space-y-4"
               >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={adminPassSaving}
-                className="px-4 py-2 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {adminPassSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {adminPassMode === 'masterKey' ? 'Reset Password' : 'Update Password'}
-              </button>
-            </div>
-          </form>
+                <div className="space-y-3">
+                  <div className="relative">
+                    <input
+                      type={showAdminPass ? 'text' : 'password'}
+                      required
+                      placeholder="Current Password"
+                      value={adminPassForm.cur}
+                      onChange={(e) => setAdminPassForm({ ...adminPassForm, cur: e.target.value })}
+                      className="w-full px-3.5 pr-10 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPass((s) => !s)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label="Toggle password visibility"
+                    >
+                      {showAdminPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <input
+                    type={showAdminPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="New Password (min 6 chars)"
+                    value={adminPassForm.next}
+                    onChange={(e) => setAdminPassForm({ ...adminPassForm, next: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+
+                  <input
+                    type={showAdminPass ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="Confirm New Password"
+                    value={adminPassForm.confirm}
+                    onChange={(e) => setAdminPassForm({ ...adminPassForm, confirm: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                </div>
+
+                {adminPassErr && (
+                  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
+                    {adminPassErr}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminPassModal(false);
+                      setAdminPassErr('');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={adminPassSaving}
+                    className="px-4 py-2 rounded-xl bg-[#0B4F28] hover:bg-[#135D33] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {adminPassSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    Update Password
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
 
@@ -7020,6 +7182,151 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   {cleaningOld ? 'Cleaning...' : 'Clean Now'}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Verification Record Confirmation Modal */}
+      {deleteRegTarget && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200 dark:border-red-900 animate-modal-pop">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-red-700 dark:text-red-400">
+                  Delete Verification Record?
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  This will remove the verification card for{' '}
+                  <strong>{deleteRegTarget.fullName}</strong> (Seat{' '}
+                  {formatSeatCode(deleteRegTarget.seatNumber)} · {deleteRegTarget.status}). Existing
+                  student accounts and payment receipts will remain untouched.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteRegTarget(null)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteRegTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingRegId === deleteRegTarget.id}
+                onClick={async () => {
+                  const target = deleteRegTarget;
+                  setDeletingRegId(target.id);
+                  try {
+                    await apiRequest(`/api/admin/registrations/${target.id}`, {
+                      method: 'DELETE',
+                    });
+                    setDeleteRegTarget(null);
+                    showToast('ok', `Deleted verification record for ${target.fullName}.`);
+                    await loadOverview();
+                  } catch (err) {
+                    showToast(
+                      'err',
+                      err instanceof Error ? err.message : 'Failed to delete verification record.'
+                    );
+                  } finally {
+                    setDeletingRegId(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deletingRegId === deleteRegTarget.id && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                Delete Permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Shift Confirmation Modal (supports shifts with assigned students) */}
+      {deleteShiftTarget && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-backdrop-fade">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200 dark:border-red-900 animate-modal-pop">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-extrabold text-red-700 dark:text-red-400">
+                  Delete {deleteShiftTarget.shift.name}?
+                </h3>
+                {deleteShiftTarget.assignedCount > 0 ? (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                    <strong>{deleteShiftTarget.assignedCount} student(s)</strong> are currently
+                    assigned to this shift. Deleting it will{' '}
+                    <strong>unassign their shift and seat</strong> (their student accounts and
+                    payment records will stay safe) so you can re-assign them to another shift.
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                    This shift has no assigned students and will be removed permanently. You can add
+                    a new shift anytime.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteShiftTarget(null)}
+                className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteShiftTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingShiftId === deleteShiftTarget.shift.id}
+                onClick={async () => {
+                  const { shift, assignedCount } = deleteShiftTarget;
+                  setDeletingShiftId(shift.id);
+                  try {
+                    const query = assignedCount > 0 ? '?force=1' : '';
+                    await apiRequest(`/api/admin/shifts/${shift.id}${query}`, {
+                      method: 'DELETE',
+                    });
+                    setDeleteShiftTarget(null);
+                    showToast(
+                      'ok',
+                      assignedCount > 0
+                        ? `Deleted ${shift.name} and unassigned ${assignedCount} student(s).`
+                        : `Deleted shift ${shift.name}.`
+                    );
+                    await loadOverview();
+                  } catch (err) {
+                    showToast(
+                      'err',
+                      err instanceof Error ? err.message : 'Could not delete shift.'
+                    );
+                  } finally {
+                    setDeletingShiftId(null);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-[#D92D20] hover:bg-[#B42318] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deletingShiftId === deleteShiftTarget.shift.id && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                {deleteShiftTarget.assignedCount > 0 ? 'Unassign & Delete Shift' : 'Delete Shift'}
+              </button>
             </div>
           </div>
         </div>

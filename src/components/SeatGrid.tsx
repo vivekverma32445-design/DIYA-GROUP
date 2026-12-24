@@ -135,8 +135,8 @@ export const SeatGrid: React.FC<SeatGridProps> = ({
       subLabel = 'SELECTED';
     } else if (seat.status === 'BOOKED') {
       cardClasses = isAdmin
-        ? 'bg-[#DC2626] border-[#DC2626] text-white hover:bg-[#B91C1C]'
-        : 'bg-[#FEF2F2] dark:bg-red-950/40 border-[#FCA5A5] dark:border-red-900 text-[#B91C1C] dark:text-red-300 opacity-90';
+        ? 'bg-[#DC2626] border-[#B91C1C] text-white hover:bg-[#B91C1C]'
+        : 'bg-[#DC2626] border-[#B91C1C] text-white opacity-95';
       subLabel = isAdmin && seat.occupantName ? seat.occupantName.split(' ')[0] : 'BOOKED';
     } else if (seat.status === 'RESERVED') {
       cardClasses =

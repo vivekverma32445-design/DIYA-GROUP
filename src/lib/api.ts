@@ -420,14 +420,23 @@ export function buildUpiUri(upiId: string, payeeName: string, amount: number, no
   return `upi://pay?${query}`;
 }
 
+export const PLAN_DURATION_PRESETS = [1, 2, 3, 4, 5, 6, 9, 12, 18, 24] as const;
+
 export function calculateShiftFee(
   shift: { fee1Month: number; fee2Month?: number | null; fee3Month: number | null } | undefined,
-  duration: 1 | 2 | 3
+  duration: number
 ): number {
   if (!shift) return 0;
-  if (duration === 1) return shift.fee1Month;
-  if (duration === 2) return shift.fee2Month ?? shift.fee1Month * 2;
-  return shift.fee3Month ?? shift.fee1Month * 3;
+  const months = Math.max(1, Math.round(duration || 1));
+  const f1 = shift.fee1Month;
+  const f2 = shift.fee2Month ?? f1 * 2;
+  const f3 = shift.fee3Month ?? f1 * 3;
+  if (months === 1) return f1;
+  if (months === 2) return f2;
+  if (months === 3) return f3;
+  const bundles = Math.floor(months / 3);
+  const rem = months % 3;
+  return bundles * f3 + (rem === 2 ? f2 : rem === 1 ? f1 : 0);
 }
 
 export function getDaysRemaining(expiryIsoDate: string | null): number | null {
@@ -534,12 +543,7 @@ export function addMonthsToDateDisplay(
           day: '2-digit',
         }).format(new Date(startIsoOrTimestamp));
   const [y, m, d] = baseIso.split('-').map(Number);
-  const targetZeroMonth = m - 1 + months;
-  const targetYear = y + Math.floor(targetZeroMonth / 12);
-  const targetMonth = ((targetZeroMonth % 12) + 12) % 12;
-  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
-  const clampedDay = Math.min(d, maxDay);
-  const dt = new Date(Date.UTC(targetYear, targetMonth, clampedDay));
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.round(months * 30)));
   return formatDisplayDate(dt.toISOString().slice(0, 10));
 }
 
@@ -570,12 +574,7 @@ export function evaluatePasswordStrength(pw: string): PasswordChecks {
 
 export function addMonthsIsoDateClient(startIsoDate: string, months: number): string {
   const [y, m, d] = startIsoDate.split('-').map(Number);
-  const targetZeroMonth = m - 1 + months;
-  const targetYear = y + Math.floor(targetZeroMonth / 12);
-  const targetMonth = ((targetZeroMonth % 12) + 12) % 12;
-  const maxDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
-  const clampedDay = Math.min(d, maxDay);
-  const dt = new Date(Date.UTC(targetYear, targetMonth, clampedDay));
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.round(months * 30)));
   return dt.toISOString().slice(0, 10);
 }
 

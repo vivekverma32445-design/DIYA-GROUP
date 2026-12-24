@@ -10,7 +10,7 @@ export const EXAM_CONTROLLER_SIGN_URL = '/assets/exam-controller-sign.png';
 interface BrandLogoProps {
   customLogoUrl?: string | null;
   size?: 'sm' | 'md' | 'lg' | 'xl';
-  variant?: 'library' | 'group' | 'cyber';
+  variant?: 'library' | 'group' | 'cyber' | 'samrat';
   className?: string;
 }
 
@@ -34,6 +34,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       ? GROUP_LOGO_URL
       : variant === 'cyber'
       ? CYBER_CAFE_LOGO_URL
+      : variant === 'samrat'
+      ? SAMRAT_CLUB_LOGO_URL
       : DEFAULT_LIBRARY_LOGO_URL;
 
   const logoSrc = customLogoUrl || defaultSrc;
@@ -43,6 +45,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       ? 'border-blue-200/80 dark:border-blue-800/60'
       : variant === 'cyber'
       ? 'border-indigo-200/80 dark:border-indigo-800/60'
+      : variant === 'samrat'
+      ? 'border-amber-300/80 dark:border-amber-800/60'
       : 'border-[#C7E0CF] dark:border-emerald-900/60';
 
   const altText =
@@ -50,6 +54,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       ? "DIYA'S GROUP Logo"
       : variant === 'cyber'
       ? "Diya's Cyber Cafe Logo"
+      : variant === 'samrat'
+      ? 'Samrat Ashok Club Logo'
       : "Diya's The Vision Digital Library Logo";
 
   if (!imgFailed) {

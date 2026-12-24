@@ -555,46 +555,36 @@ export const LibraryWorksheetModal: React.FC<LibraryWorksheetModalProps> = ({
         'Purpose',
         'Status',
       ];
-      const csvLines = [
-        headers.map(escapeCsvCell).join(','),
-        ...rows.map((r) =>
-          [
-            r.index,
-            r.dateLabel,
-            r.timeLabel,
-            r.receiptNo,
-            r.studentName,
-            r.fatherName,
-            r.mobile,
-            r.gender,
-            r.address,
-            r.seatLabel,
-            r.shiftName,
-            r.shiftTiming,
-            r.planLabel,
-            r.validityLabel,
-            r.amount,
-            r.method,
-            r.utr,
-            r.purpose,
-            r.status,
-          ]
-            .map(escapeCsvCell)
-            .join(',')
-        ),
-        '',
-        [
-          'SUMMARY',
-          periodTitle,
-          `Records: ${summary.totalRows}`,
-          `Unique Students: ${summary.uniqueStudents}`,
-          `Confirmed Total: INR ${summary.confirmedTotal}`,
-          `Cash: INR ${summary.cashTotal}`,
-          `UPI: INR ${summary.upiTotal}`,
-        ]
-          .map(escapeCsvCell)
-          .join(','),
-      ];
+      const rawRows = rows.map((r) => [
+        r.index,
+        r.dateLabel,
+        r.timeLabel,
+        r.receiptNo,
+        r.studentName,
+        r.fatherName,
+        r.mobile,
+        r.gender,
+        r.address,
+        r.seatLabel,
+        r.shiftName,
+        r.shiftTiming,
+        r.planLabel,
+        r.validityLabel,
+        r.amount,
+        r.method,
+        r.utr,
+        r.purpose,
+        r.status,
+      ]);
+      // Omit empty unused columns so the exported worksheet matches actual data tightly
+      const activeColIndices = headers
+        .map((_, idx) => idx)
+        .filter((idx) => rawRows.some((r) => String(r[idx] ?? '').trim() !== ''));
+      const compactHeaders = activeColIndices.map((idx) => escapeCsvCell(headers[idx]));
+      const compactRows = rawRows.map((r) =>
+        activeColIndices.map((idx) => escapeCsvCell(r[idx])).join(',')
+      );
+      const csvLines = [compactHeaders.join(','), ...compactRows];
 
       // Prepend UTF-8 BOM so Excel / Google Sheets opens rupee symbols & Indian names cleanly
       const csvContent = `\uFEFF${csvLines.join('\r\n')}`;

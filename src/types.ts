@@ -89,7 +89,7 @@ export interface PublicUser {
   membershipStatus: MembershipStatus;
   seatNumber: number | null;
   shiftId: ShiftId | null;
-  planDuration: 1 | 2 | 3 | null;
+  planDuration: number | null;
   membershipStartDate: string | null;
   membershipExpiryDate: string | null;
   dueAmount?: number;
@@ -138,7 +138,7 @@ export interface RegistrationRequest {
   photoUrl: string;
   shiftId: ShiftId;
   shiftName: string;
-  planDuration: 1 | 2 | 3;
+  planDuration: number;
   feeAmount: number;
   seatNumber: number;
   paymentMethod?: 'UPI' | 'CASH';
@@ -162,7 +162,7 @@ export interface PaymentRecord {
   shiftId: ShiftId;
   shiftName: string;
   seatNumber: number;
-  planDuration: 1 | 2 | 3;
+  planDuration: number;
   amount: number;
   totalFee?: number;
   dueAmount?: number;

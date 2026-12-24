@@ -53,7 +53,7 @@ export function downloadStudentsCsv(
     'Created At',
     'Deleted At',
   ];
-  const rows = list.map((st) => {
+  const rawRows = list.map((st) => {
     const sh = shifts.find((s) => s.id === st.shiftId);
     return [
       st.id,
@@ -72,9 +72,19 @@ export function downloadStudentsCsv(
       st.dueAmount || 0,
       st.createdAt || '',
       st.deletedAt || '',
-    ].map(esc);
+    ];
   });
-  const csv = [header.map(esc).join(','), ...rows.map((r) => r.join(','))].join('\n');
+  // Keep only columns that actually have data (prevents empty blank columns in Excel/Sheets)
+  const activeColIndices = header
+    .map((_, idx) => idx)
+    .filter((idx) =>
+      rawRows.length === 0 ||
+      idx <= 5 ||
+      rawRows.some((r) => String(r[idx] ?? '').trim() !== '')
+    );
+  const compactHeader = activeColIndices.map((idx) => esc(header[idx]));
+  const compactRows = rawRows.map((r) => activeColIndices.map((idx) => esc(r[idx])));
+  const csv = [compactHeader.join(','), ...compactRows.map((r) => r.join(','))].join('\r\n');
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -231,7 +241,7 @@ export const DeletedStudentsTab: React.FC<DeletedStudentsTabProps> = ({
         <div>
           <h2 className="font-display text-2xl font-extrabold">Deleted Students Recycle Bin</h2>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-            {deletedStudents.length} deleted student record(s). Restore any student anytime or download backup before permanent deletion.
+            {deletedStudents.length} deleted student record(s). Records stay for 10 days only and are automatically permanently deleted if not restored.
           </p>
         </div>
         {deletedStudents.length > 0 && (
@@ -302,11 +312,25 @@ export const DeletedStudentsTab: React.FC<DeletedStudentsTabProps> = ({
                   <p>
                     Address: <strong>{st.address || '—'}</strong>
                   </p>
-                  {st.deletedAt && (
-                    <p>
-                      Deleted On: <strong>{formatDisplayDate(st.deletedAt)}</strong>
-                    </p>
-                  )}
+                  {st.deletedAt && (() => {
+                    const daysElapsed = Math.max(
+                      0,
+                      Math.floor((Date.now() - Date.parse(st.deletedAt)) / 86400000)
+                    );
+                    const daysRemaining = Math.max(0, 10 - daysElapsed);
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                        <p>
+                          Deleted On: <strong>{formatDisplayDate(st.deletedAt)}</strong>
+                        </p>
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold">
+                          {daysRemaining === 0
+                            ? 'Auto-deletes today'
+                            : `Auto-deletes in ${daysRemaining} day${daysRemaining === 1 ? '' : 's'}`}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">

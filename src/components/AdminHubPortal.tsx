@@ -60,7 +60,7 @@ export const AdminHubPortal: React.FC<AdminHubPortalProps> = ({
                 DIYA&apos;S GROUP — Admin Panels
               </span>
               <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block truncate">
-                Separate Administrator Logins for Each Unit
+                Unified Access · Switch All 3 Panels After Login
               </span>
             </div>
           </div>
@@ -85,7 +85,7 @@ export const AdminHubPortal: React.FC<AdminHubPortalProps> = ({
             Select Admin Panel to Login
           </h1>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-            Choose the unit you want to manage. Both admin panels have independent authentication and dedicated control dashboards.
+            Sign in once through either entry below and switch smoothly between Digital Library, Samrat Ashok Club, and Cyber Cafe right from the top bar.
           </p>
         </div>
 

@@ -26,11 +26,16 @@ import {
   clearPortalNavOnLogout,
   getBootSnapshot,
   getSavedActiveRegQr,
+  getSavedCafeSacSubUnit,
   hasAppOpenedBefore,
   markAppOpened,
+  saveAdminUnit,
   saveBootSnapshot,
+  saveCafeSacSubUnit,
   type PersistedAppView,
+  type PersistedCafeSacSubUnit,
 } from './lib/appState';
+import type { UnifiedAdminPanelId } from './components/AdminPanelSwitcher';
 import {
   initBackNavigation,
   subscribeBackExitPrompt,
@@ -179,6 +184,9 @@ export default function App() {
   const [splashHold, setSplashHold] = useState(true);
   const [bootError, setBootError] = useState('');
   const [view, setView] = useState<AppView>(initialBoot.initialView);
+  const [cafeSacSubUnit, setCafeSacSubUnit] = useState<PersistedCafeSacSubUnit>(() =>
+    getSavedCafeSacSubUnit()
+  );
   const [user, setUser] = useState<PublicUser | null>(initialBoot.initialUser);
   const [settings, setSettings] = useState<LibrarySettings>(initialBoot.initialSettings);
   const [cafeSettings, setCafeSettings] = useState<CyberCafeSettings>(
@@ -359,6 +367,12 @@ export default function App() {
               ) {
                 return prev;
               }
+              if (
+                me.user.role === 'admin' &&
+                (prev === 'admin-app' || prev === 'admin-cafe-app')
+              ) {
+                return prev;
+              }
               return me.user.role === 'admin' ? resolveAdminAppView(me.user) : 'student-app';
             });
             markAppOpened();
@@ -499,10 +513,21 @@ export default function App() {
 
   const showSplash = booting || splashHold;
 
-  const isLibraryAdminLoggedIn =
-    user?.role === 'admin' && (user.adminPanel || 'library') === 'library';
-  const isCafeSacAdminLoggedIn =
-    user?.role === 'admin' && user.adminPanel === 'cyber-sac';
+  const handleSwitchAdminPanel = useCallback((target: UnifiedAdminPanelId) => {
+    if (target === 'library') {
+      saveAdminUnit('library');
+      setView('admin-app');
+    } else {
+      saveAdminUnit('cyber-sac');
+      saveCafeSacSubUnit(target);
+      setCafeSacSubUnit(target);
+      setView('admin-cafe-app');
+    }
+  }, []);
+
+  const isAnyAdminLoggedIn = user?.role === 'admin';
+  const isLibraryAdminLoggedIn = isAnyAdminLoggedIn;
+  const isCafeSacAdminLoggedIn = isAnyAdminLoggedIn;
 
   const isAdminPanelView =
     view === 'admin-app' ||
@@ -579,11 +604,12 @@ export default function App() {
         onAnnouncementsUpdate={setAnnouncements}
       />
     );
-  } else if (view === 'admin-app' && isLibraryAdminLoggedIn) {
+  } else if (view === 'admin-app' && isAnyAdminLoggedIn) {
     content = (
       <AdminConsole
         initialSettings={settings}
         initialShifts={shifts}
+        sacLogoUrl={cafeSettings.sacCustomLogoUrl}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onLogout={handleLogout}
@@ -591,18 +617,25 @@ export default function App() {
           setView('welcome');
           void refreshPublicConfig();
         }}
+        onSwitchAdminPanel={handleSwitchAdminPanel}
       />
     );
-  } else if (view === 'admin-cafe-app' && isCafeSacAdminLoggedIn && user) {
+  } else if (view === 'admin-cafe-app' && isAnyAdminLoggedIn && user) {
     content = (
       <CyberCafeSamratAdminConsole
         initialUser={user}
         initialSettings={settings}
         initialCafeSettings={cafeSettings}
+        activeSubUnit={cafeSacSubUnit}
+        onSubUnitChange={(sub) => {
+          saveCafeSacSubUnit(sub);
+          setCafeSacSubUnit(sub);
+        }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onLogout={handleLogout}
         onSwitchToWelcome={() => setView('welcome')}
+        onSwitchAdminPanel={handleSwitchAdminPanel}
         onUserUpdated={(updated) => setUser(updated)}
       />
     );

@@ -38,6 +38,7 @@ import type {
   PublicUser,
   Shift,
 } from '../types';
+import { AdminEmailResetPanel } from './AdminEmailResetPanel';
 import { BrandLogo, CYBER_CAFE_LOGO_URL, SAMRAT_CLUB_LOGO_URL } from './BrandLogo';
 import { PublicGallerySection, SectionSocialLinks } from './GalleryAndSocial';
 
@@ -697,21 +698,6 @@ export const StudentAuthScreen: React.FC<StudentAuthProps> = ({
                   Register Account First
                 </button>
               </p>
-
-              {/* Sample Student Quick-Fill Helper */}
-              <div className="mt-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-                <span className="font-mono-num truncate">Sample: 9876543210 / Student@123</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobile('9876543210');
-                    setPassword('Student@123');
-                  }}
-                  className="font-semibold text-[#0B4F28] dark:text-emerald-400 hover:underline shrink-0 cursor-pointer"
-                >
-                  Fill
-                </button>
-              </div>
               </div>
             ) : (
               <form
@@ -1716,110 +1702,19 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
           </div>
 
           {forgotMode ? (
-            <>
-              <div
-                className={`p-3.5 rounded-2xl border text-xs mb-5 ${
-                  isCafeSac
-                    ? 'bg-blue-50/80 dark:bg-blue-950/30 border-blue-200 dark:border-blue-900/60 text-blue-900 dark:text-blue-200'
-                    : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
-                }`}
-              >
-                Enter your Administrator Master Key and choose a new password for the{' '}
-                {isCafeSac
-                  ? 'Cyber Cafe & Samrat Ashok Club Admin Panel'
-                  : 'Digital Library Admin Panel'}
-                .
-              </div>
-
-              <form onSubmit={handleResetPassword} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Administrator Master Key
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showMasterKey ? 'text' : 'password'}
-                      required
-                      autoComplete="off"
-                      value={masterKey}
-                      onChange={(e) => setMasterKey(e.target.value)}
-                      placeholder="Enter Master Key"
-                      className={`w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-mono-num text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowMasterKey((s) => !s)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      aria-label="Toggle master key"
-                    >
-                      {showMasterKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    New Panel Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showNewPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Enter new password (min 6 chars)"
-                      className={`w-full pl-10 pr-10 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowNewPassword((s) => !s)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      aria-label="Toggle new password"
-                    >
-                      {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Confirm New Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showNewPassword ? 'text' : 'password'}
-                      required
-                      minLength={6}
-                      autoComplete="new-password"
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      placeholder="Re-enter new password"
-                      className={`w-full pl-10 pr-4 py-3 rounded-xl bg-[#F7FAF8] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${focusRingClass}`}
-                    />
-                  </div>
-                </div>
-
-                {error && (
-                  <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs font-medium text-red-700 dark:text-red-300">
-                    {error}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={resetLoading}
-                  className={`w-full py-3.5 rounded-xl ${primaryBtnClass} text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60`}
-                >
-                  <KeyRound className="w-4 h-4" />
-                  {resetLoading ? 'Updating Password...' : 'Reset Panel Password'}
-                </button>
-              </form>
-            </>
+            <AdminEmailResetPanel
+              panel={isCafeSac ? 'cyber-sac' : 'library'}
+              submitLabel="Reset Panel Password"
+              onSuccess={(message) => {
+                setForgotMode(false);
+                setMasterKey('');
+                setNewPassword('');
+                setConfirmNewPassword('');
+                setPassword('');
+                setError('');
+                setSuccessMsg(message);
+              }}
+            />
           ) : (
             <>
               <div
@@ -1926,8 +1821,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
               {!isCafeSac && (
                 <div className="mt-5 p-3.5 rounded-2xl bg-[#F7FAF8] dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
                   <div className="flex items-center gap-2 min-w-0">
-                    <MonitorSmartphone className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
-                    <span className="truncate">Forgot password? Reset securely with Master Key.</span>
+                    <Mail className="w-4 h-4 text-[#0B4F28] dark:text-emerald-400 shrink-0" />
+                    <span className="truncate">Forgot password? Reset via official Admin Gmail.</span>
                   </div>
                   <button
                     type="button"

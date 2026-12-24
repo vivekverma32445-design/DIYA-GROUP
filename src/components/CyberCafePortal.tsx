@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Briefcase,
   Camera,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
   Search,
   Send,
   Sun,
+  Wrench,
 } from 'lucide-react';
 import { apiRequest, buildWhatsAppUrl } from '../lib/api';
 import type {
@@ -112,6 +114,35 @@ const SERVICE_GROUPS = [
       'Document Scanning, PDF Convert, Merge & Email Send',
       'ID Card, Marksheet & Certificate Lamination',
       'Project Report, Thesis & Notes Spiral Binding',
+      'Document Upload & Online Service Request Support',
+    ],
+  },
+  {
+    id: 'student-corner',
+    title: 'Student Corner',
+    subtitle: 'स्टडी मटेरियल, मॉक टेस्ट व क्विज़',
+    icon: BookOpen,
+    accent: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300',
+    items: [
+      'Study Material & Exam Notes',
+      'Previous Years Question Papers',
+      'Online Quiz & Practice Sets',
+      'Daily / Monthly Current Affairs',
+      'Mock Test Support & Exam Preparation',
+    ],
+  },
+  {
+    id: 'digital-tools',
+    title: 'Digital Tools',
+    subtitle: 'PDF, फोटो, टाइपिंग व कैलकुलेटर टूल्स',
+    icon: Wrench,
+    accent: 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300',
+    items: [
+      'PDF Tools (Merge, Split, Compress & Convert)',
+      'Photo Tools (Resize, Crop, Background & KB Adjust)',
+      'Resume Maker & CV Formatting',
+      'Hindi / English Typing Test Practice',
+      'Useful Online Calculators (Age, Marks, Percentage, EMI)',
     ],
   },
   {
@@ -436,7 +467,7 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
                 maxLength={10}
                 value={inqMobile}
                 onChange={(e) => setInqMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
-                placeholder="9876543210"
+                placeholder="Enter 10-digit mobile number"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-[#0F2C5C]"
               />
             </div>
@@ -466,6 +497,14 @@ export const CyberCafePortal: React.FC<CyberCafePortalProps> = ({
                     label: 'Money Transfer / Ticket / Bill Payment',
                   },
                   { value: 'Scholarship / College Admission', label: 'Scholarship / College Admission' },
+                  {
+                    value: 'Student Corner (Study Material / Previous Papers / Mock Test)',
+                    label: 'Student Corner (Study Material / Previous Papers / Mock Test)',
+                  },
+                  {
+                    value: 'Digital Tools (PDF / Photo / Typing Test / Calculators)',
+                    label: 'Digital Tools (PDF / Photo / Typing Test / Calculators)',
+                  },
                   { value: 'Other Digital Service', label: 'Other Digital Service' },
                 ]}
               />

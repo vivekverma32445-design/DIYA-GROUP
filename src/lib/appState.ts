@@ -290,7 +290,7 @@ export interface RegFormDraft {
   aadhaarNumber?: string;
   photoUrl?: string;
   shiftId?: string;
-  planDuration?: 1 | 2 | 3;
+  planDuration?: number;
   selectedSeat?: number | null;
   paymentMethod?: 'UPI' | 'CASH';
   utr?: string;
