@@ -361,24 +361,6 @@ export const WelcomePortal: React.FC<WelcomePortalProps> = ({
         </div>
       </footer>
 
-      {/* Floating WhatsApp Support Button */}
-      <a
-        href={
-          cafeSettings.whatsappLink ||
-          buildWhatsAppUrl(
-            settings.primaryMobile,
-            `Hello DIYA'S GROUP, please help me with Digital Library / Cyber Cafe services.`
-          )
-        }
-        target="_blank"
-        rel="noreferrer"
-        aria-label="WhatsApp Support"
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold shadow-xl transition-transform hover:scale-105"
-      >
-        <MessageCircle className="w-4 h-4" />
-        <span className="hidden sm:inline">WhatsApp Help</span>
-      </a>
-
       <HelpSupportModal
         isOpen={helpOpen}
         settings={settings}
